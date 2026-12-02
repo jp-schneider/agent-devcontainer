@@ -30,6 +30,8 @@ user to make the change on the host.
   `git push -u`, setting upstreams, `git submodule init` and `git worktree add` don't. Committing
   inside submodules doesn't either.
 - `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.vscode/`
+- `.git/`, `.claude/`, submodules and allowlisted nested repos (and the directories above them)
+  can't be renamed or moved: "Device or resource busy". Their contents stay writable as usual.
 - Don't create git repositories inside `/app` (`git init`, `git clone`): the next container start
   aborts on them. Clone into `/tmp` instead. Submodules and repos the user allowlisted are fine.
 - Secret files (`.env*`, `*.env`, private keys, credential files; see `.devcontainer/shared/mask-patterns.txt`)
