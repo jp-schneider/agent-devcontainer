@@ -9,6 +9,8 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-02
+
 ### Security
 - **Protected paths could be moved aside.** A directory that only *holds* read-only mounts
   (`/app/.git`, `/app/.claude`, a nested repo's `.git` or `.claude`, or any directory above them)
