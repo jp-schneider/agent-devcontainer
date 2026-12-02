@@ -140,6 +140,23 @@ apt_list() {
     grep -qx "LOCAL_WORKSPACE_FOLDER=$WS" "$E"
 }
 
+@test "agent worktrees on: worktree hooks land in settings.local.json and survive protect-paths" {
+    echo 'DEVCONTAINER_AGENT_WORKTREES=1' > "$WS/.env"
+    rm -f "$WS/.claude/settings.local.json"
+    init python-uv-gpu uv
+    [ "$status" -eq 0 ]
+    grep -q '"WorktreeCreate"' "$WS/.claude/settings.local.json"
+    grep -q 'settings.local.json' "$GEN/compose.protect.yml"
+}
+
+@test "agent worktrees on, unmergeable settings.local.json: initialize fails" {
+    echo 'DEVCONTAINER_AGENT_WORKTREES=1' > "$WS/.env"
+    echo '{"hooks": {"Stop": []}}' > "$WS/.claude/settings.local.json"
+    init python-uv-gpu uv
+    [ "$status" -ne 0 ]
+    output_has 'claude-hooks: ERROR'
+}
+
 @test "compose order passed to docker: toolchain, compose.project.yml, then generated" {
     init python-uv-gpu uv
     v=".devcontainer/python-uv-gpu/.."

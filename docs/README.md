@@ -43,6 +43,7 @@ user-facing guides that stay in every derived repo start at [.devcontainer/READM
     ├── compose.docker-proxy.yml overlay (opt-in): read-only Docker API
     ├── initialize.sh            host-side, before every start
     ├── host-override.sh         host detection → .generated/compose.host.yml
+    ├── claude-hooks.sh          agent worktrees on: worktree hooks → .claude/settings.local.json
     ├── protect-paths.sh         read-only binds + secret masks → .generated/compose.protect.yml
     ├── mask-patterns.txt        regexes of files hidden from the container
     ├── claude-settings.default.json  default .claude/settings.json: deny rules for secret files

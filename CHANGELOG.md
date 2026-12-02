@@ -21,6 +21,20 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   other names, and a `.venv` that is a symlink (the start warns); see
   [.devcontainer/docs/security.md](.devcontainer/docs/security.md).
 
+### Changed
+- **Agent worktrees: the hooks are registered automatically.** With
+  `DEVCONTAINER_AGENT_WORKTREES=1`, `initialize.sh` (new `shared/claude-hooks.sh`) adds Claude
+  Code's `WorktreeCreate`/`WorktreeRemove` hooks to `.claude/settings.local.json` unless
+  `.claude/settings.json` or `.claude/settings.local.json` already has a `WorktreeCreate` hook.
+  Before, existing projects had to merge them by hand, and if they forgot, Claude Code failed with
+  "could not confirm that this repository's .git entry belongs to the folder". No JSON tool is
+  needed on the host. If `.claude/settings.local.json` already has a `hooks` section or isn't a
+  plain JSON object, the start stops and explains how to add them by hand (see
+  `.devcontainer/docs/customizing.md#how-do-agents-work-in-parallel-worktrees`).
+- **Agent rules:** when no worktree can be made, the agent stops and asks instead of switching
+  branches in `/app`, and it no longer tries `git worktree add`, which leaves a stray branch behind
+  even though it fails.
+
 ## [0.1.8] - 2026-12-02
 
 ### Security

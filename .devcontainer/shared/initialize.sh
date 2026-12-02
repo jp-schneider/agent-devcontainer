@@ -96,6 +96,9 @@ for f in .devcontainer/apt-packages.txt ".devcontainer/$VARIANT/apt-packages.txt
 done | tr -s '[:space:]' '\n' | sed '/^$/d' > .devcontainer/.generated/apt-packages.txt
 
 bash .devcontainer/shared/host-override.sh .devcontainer/.generated/compose.host.yml
+# Agent worktrees on: Claude Code's worktree hooks in .claude/settings.local.json if missing; before
+# protect-paths.sh, which mounts that file read-only
+bash .devcontainer/shared/claude-hooks.sh || exit 1
 # Read-only protection of host-executed paths; aborts the start on planted nested repos
 bash .devcontainer/shared/protect-paths.sh .devcontainer/.generated/compose.protect.yml || exit 1
 # Fully merged compose config of this variant, for inspection (warns only)
