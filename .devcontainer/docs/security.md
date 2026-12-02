@@ -26,14 +26,31 @@ If you add mask patterns, consider adding matching deny rules.
 
 **Nested git repositories:**
 - **Known ones are protected like the main repo:** submodules, and directories listed in
-  `.devcontainer/allowed-nested-git.txt` (one path per line, relative to the workspace root).
-  This includes their `.devcontainer/`, `.vscode/`, `.claude/settings*.json` and `.mcp.json`,
+  `.devcontainer/allowed-nested-git.txt` (format below). This includes their `.devcontainer/`, `.vscode/`, `.claude/settings*.json` and `.mcp.json`,
   since you may open them on the host on their own; the rest of their `.claude/` stays writable.
   Missing ones get the same placeholders, so the files show up as untracked in the nested repo
   (commit, ignore or leave them).
 - **Unknown ones abort the start,** because host git (and host VS Code, git-aware prompts) would
   run their hooks and config. Remove the repo, run `git submodule absorbgitdirs` for old-style
-  submodules, or add the directory to the allowlist on the host.
+  submodules, or add the directory to the allowlist on the host. The abort message lists the
+  exact lines to add.
+
+**`.devcontainer/allowed-nested-git.txt`** (yours, optional; edit it on the host, it is read-only in
+the container). One repository per line: its **directory relative to the workspace root**, not its
+`.git` and not an absolute path. For a repo at `<workspace>/libs/foo/.git`:
+
+```text
+# vendored SDK, cloned by setup.sh
+libs/foo
+tools/bar   # comments can also follow an entry
+```
+
+- Lenient spellings are accepted: `./libs/foo`, `libs/foo/`, `libs/foo/.git`, surrounding
+  whitespace, Windows line endings, blank lines. A `#` starts a comment at the start of a line or
+  after whitespace; inside a name (`a#b`) it is part of the name.
+- Entries are ignored, with a warning at the start, if they are absolute, contain `..`, name the
+  workspace itself, or match no nested repository (typo, or the repo was removed).
+- Changes apply at the next container start.
 
 **Workspace that is itself a submodule** (opened in `A/B`, B a submodule of A): only B's gitdir
 `A/.git/modules/B` is mounted, at its host path, not the rest of A. B's `.git` pointer and the

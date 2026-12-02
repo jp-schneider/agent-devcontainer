@@ -36,6 +36,13 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 ### Changed
 - **Claude Code worktrees on the host** (with the new hooks) go to `<repo>.worktrees/<name>` next to
   the repo instead of `.claude/worktrees/` inside it, which aborted the next container start.
+- **`.devcontainer/allowed-nested-git.txt` is easier to get right.** Before, only the exact
+  directory (`libs/foo`) matched; `libs/foo/.git`, `./libs/foo`, `libs/foo/`, Windows line endings
+  or a comment silently didn't, and the start aborted with the same message. Now these spellings
+  are accepted, `#` comments work (whole line or after an entry), entries that are ignored
+  (absolute, `..`, the workspace itself) or match no nested repo produce a warning, and the abort
+  message prints the exact lines to add. Entries that worked before still work. See
+  `.devcontainer/docs/security.md#protected-paths`.
 
 ## [0.1.7] - 2026-11-05
 
