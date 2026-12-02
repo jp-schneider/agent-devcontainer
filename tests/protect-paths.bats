@@ -668,6 +668,47 @@ mkvenv() {
     not_grep -- '-> /app$' <<< "$MOUNTS"
 }
 
+# --- I: node_modules (host runs .bin/*, package code)
+
+@test "node_modules: existing ones read-only (outermost only), placeholders next to package.json" {
+    mkdir -p "$WS/node_modules/a/node_modules/b" "$WS/web/app" "$WS/tools/node_modules/.bin" "$WS/docs"
+    touch "$WS/package.json" "$WS/web/app/package.json" "$WS/node_modules/a/package.json"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    for m in node_modules tools/node_modules web/app/node_modules; do
+        has_mount "ro $WS/$m -> /app/$m"
+    done
+    [ -d "$WS/web/app/node_modules" ] && [ -z "$(ls -A "$WS/web/app/node_modules")" ]
+    not_grep -e 'node_modules/a' <<< "$MOUNTS"
+    [ ! -e "$WS/docs/node_modules" ] && [ ! -e "$WS/node_modules/a/node_modules/node_modules" ]
+    has_mount "rw $WS/web/app -> /app/web/app" # pinned parents
+    [ "$(grep -c 'create_host_path: false' "$OUT")" -ge 3 ]
+    no_duplicate_targets
+}
+
+@test "node_modules: the node toolchain's volume targets (mountpoints.txt) are not bound" {
+    mkdir -p "$WS/web" "$WS/.devcontainer/.generated" "$WS/.hidden"
+    touch "$WS/web/package.json" "$WS/.hidden/package.json"
+    printf '/app/web/node_modules\n' > "$WS/.devcontainer/.generated/mountpoints.txt"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    not_grep -e '-> /app/web/node_modules$' <<< "$MOUNTS"
+    # a package dir the toolchain skips (hidden) is protected instead
+    has_mount "ro $WS/.hidden/node_modules -> /app/.hidden/node_modules"
+}
+
+@test "node_modules: none inside venvs; a symlink warns and isn't bound" {
+    mkvenv "$WS/.venv"
+    mkdir -p "$WS/.venv/share/ext/node_modules" "$WORK/elsewhere"
+    touch "$WS/.venv/share/ext/package.json" "$WS/package.json"
+    ln -s "$WORK/elsewhere" "$WS/node_modules"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "WARNING node_modules is a symlink and stays writable by the agent"
+    not_grep -e 'share/ext' -e '-> /app/node_modules$' <<< "$MOUNTS"
+    no_duplicate_targets
+}
+
 # --- Negative control
 
 # --- E: pins (directories above read-only mounts can't be renamed)

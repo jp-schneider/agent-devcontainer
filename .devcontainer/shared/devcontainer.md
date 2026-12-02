@@ -35,6 +35,9 @@ user to make the change on the host.
   `/app` (`python -m venv`, `virtualenv`, `uv venv <dir>`): the user runs workspace venvs on the
   host. With uv, `uv sync`/`uv run` use the container's own venv (`.venv-*.ct`); otherwise create
   venvs outside `/app` (e.g. `~/venvs/`).
+- `node_modules` in the workspace, and an empty one next to every `package.json`, unless the node
+  toolchain gives that directory its own volume (then it is writable). Don't work around it: the
+  user runs workspace `node_modules` on the host.
 - `.git/`, `.claude/`, submodules and allowlisted nested repos (and the directories above them)
   can't be renamed or moved: "Device or resource busy". Their contents stay writable as usual.
 - Don't create git repositories inside `/app` (`git init`, `git clone`): the next container start

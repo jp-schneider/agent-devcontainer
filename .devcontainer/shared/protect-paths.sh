@@ -331,6 +331,49 @@ while IFS= read -r v; do
     [ -n "$v" ] && bind "$ws/$v" "/app/$v" true nocreate
 done <<< "$venvs"
 
+# node_modules: the host runs .bin/* and package code (npm test, npx, build scripts), and it is
+# gitignored too. The node toolchain mounts a volume at each package dir's node_modules (listed in
+# mountpoints.txt next to the output), which hides the host's copy; those are skipped (compose merges
+# mounts by target and this overlay comes last, so a bind would replace the volume). Every other
+# node_modules is read-only (the outermost; nested ones are inside it), and next to every
+# package.json outside node_modules and venvs a missing one becomes an empty read-only placeholder.
+# A node_modules symlink can't be bound in place and only gets a warning.
+toolchain_mounts="$(dirname "$out")/mountpoints.txt"
+nms=""            # workspace-relative node_modules dirs to bind
+pkg_dirs=""       # package.json dirs: candidates for a placeholder
+while IFS= read -r f; do
+    f="${f#./}"
+    case "$f" in
+        package.json) pkg_dirs="${pkg_dirs}."$'\n' ;;
+        */package.json) pkg_dirs="${pkg_dirs}${f%/package.json}"$'\n' ;;
+        *) nms="${nms}${f}"$'\n' ;; # a node_modules dir (-type d: not a symlink)
+    esac
+done < <(find . -path ./.git -prune -o -name node_modules -type d -prune -print -o \
+    -name package.json -type f -print 2> /dev/null)
+while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    in_venv "$d" && continue
+    p="$d/node_modules"
+    [ "$d" = . ] && p=node_modules
+    if [ -L "$p" ]; then
+        echo "protect-paths: WARNING $p is a symlink and stays writable by the agent (it could point it at its own packages); use a directory" >&2
+        continue
+    fi
+    printf '%s' "$nms" | grep -qxF -- "$p" && continue
+    if [ ! -e "$p" ] && ! mkdir "$p"; then
+        echo "protect-paths: ABORT, can't create the read-only placeholder $p" >&2
+        rm -f "$tmp"
+        exit 1
+    fi
+    nms="${nms}${p}"$'\n'
+done <<< "$pkg_dirs"
+while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    in_venv "$m" && continue # inside a read-only venv already
+    [ -f "$toolchain_mounts" ] && grep -qxF -- "/app/$m" "$toolchain_mounts" && continue
+    bind "$ws/$m" "/app/$m" true nocreate
+done <<< "$nms"
+
 # Secrets and host-only files: /dev/null over every file matching mask-patterns.txt
 # (template defaults next to this script + optional project file; "!" lines allow)
 deny="$out.deny"

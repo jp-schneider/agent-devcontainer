@@ -20,6 +20,11 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   venv in the placeholder as usual. Not covered: venvs the agent creates during a session under
   other names, and a `.venv` that is a symlink (the start warns); see
   [.devcontainer/docs/security.md](.devcontainer/docs/security.md).
+- **Host `node_modules` in the workspace were writable by the agent** (same problem: `npm test`,
+  `npx` and build scripts run its code on the host). Without the node toolchain, or in package
+  directories it skips, every `node_modules` is now read-only, and a missing one next to every
+  `package.json` becomes an empty read-only placeholder; `npm install` on the host fills it. The
+  node toolchain's own volumes are unchanged (they already hid the host copy).
 
 ### Changed
 - **Agent worktrees: the hooks are registered automatically.** With

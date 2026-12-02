@@ -9,6 +9,7 @@ Only applies when the variant includes the node toolchain (`DEVCONTAINER_TOOLCHA
 - **node_modules** of every package directory is a separate volume, not part of the workspace
   files. In a package directory created after the container was built, `node_modules` is a plain
   directory in the workspace until the user rebuilds the container. Tell the user when you add
-  a package directory.
+  a package directory. A `node_modules` the toolchain doesn't cover (e.g. hidden directories) is
+  read-only, because the host runs it.
 - A project `.npmrc` appears empty (masked like other secret files). Don't put registry tokens in
   files; ask the user.
