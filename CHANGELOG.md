@@ -9,6 +9,15 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 
 ## [Unreleased]
 
+### Security
+- **Protected paths could be moved aside.** A directory that only *holds* read-only mounts
+  (`/app/.git`, `/app/.claude`, a nested repo's `.git` or `.claude`, or any directory above them)
+  could be renamed by the agent, the mounts moving along; a fresh `.git` with its own `config` and
+  hooks, or a `.claude/settings.json` with hooks, could then take its place and run on the host.
+  `protect-paths.sh` now binds every such directory onto itself, so it is a mount point and
+  renaming fails with "Device or resource busy". Contents stay writable; the agent can no longer
+  rename or `git mv` these directories (submodules, allowlisted nested repos).
+
 ## [0.1.7] - 2026-11-05
 
 ### Added

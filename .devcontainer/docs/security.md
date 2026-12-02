@@ -12,6 +12,9 @@ The agent can't modify files that the host later executes or trusts. These are m
 - `.claude/settings*.json`, `.mcp.json`
 - `.vscode/`
 
+The directories holding them (`.git/`, `.claude/`, submodules, allowlisted nested repos and the
+directories above those) can't be renamed or moved, so the protection can't be moved aside.
+
 Commits still work; `git config`, `push -u`, `submodule init`, `worktree add` and commits inside
 submodules don't (for the last, see the switch below). Placeholders for these paths are created on first start (`.vscode/`,
 `.claude/settings*.json`, `.mcp.json`). Commit them or leave them untracked.

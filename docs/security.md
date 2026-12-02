@@ -112,6 +112,14 @@ could escape the container the next time you start it or use git there.
   the container.
 - The agent has no `CAP_SYS_ADMIN`, so it can't unmount or remount. Renaming a mount point fails
   with `EBUSY`.
+- **Pins:** renaming a plain directory that *holds* read-only mounts works when its parent is
+  writable, and the mounts move along. The agent could then put a fresh `/app/.git` (its own
+  `config` and hooks) or a nested repo's `.claude/` or `.mcp.json` in its place. So every directory
+  between `/app` and a read-only mount is bound onto itself (read-write) and becomes a mount point:
+  `/app/.git`, `/app/.claude`, known nested repos, their `.git` and `.claude`, and every directory
+  above them. Masks need none (a moved `/dev/null` still masks); outside `/app` the parents are
+  root-owned. Side effect: the agent can't rename or move these directories (`git mv` of a
+  submodule fails).
 
 | Path (inside the container) | Why | Effect for the agent |
 |---|---|---|

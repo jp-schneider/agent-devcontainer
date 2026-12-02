@@ -125,9 +125,15 @@ tmp="$out.tmp"
 quote() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g; s/\\\$/\$\$/g")"
 }
+bound=""          # every bind target
+ro_under_app=""   # read-only bind targets in the workspace, except /dev/null masks (see pins below)
 bind() { # <host-source> <container-target> <read_only: true|false>
     printf '      - type: bind\n        source: %s\n        target: %s\n        read_only: %s\n' \
         "$(quote "$1")" "$(quote "$2")" "$3" >> "$tmp"
+    bound="${bound}$2"$'\n'
+    if [ "$3" = true ] && [ "$1" != /dev/null ]; then
+        case "$2" in /app/*) ro_under_app="${ro_under_app}$2"$'\n' ;; esac
+    fi
 }
 # protect_trusted <prefix>: paths in a working tree that the host trusts when it is opened on its own
 # (VS Code, Claude Code); "" for the workspace, "<dir>/" for a nested repo. A path must exist to be
@@ -306,6 +312,26 @@ while IFS= read -r p; do
     bind "$src" "/app/$p" true
 done <<< "$pointers"
 [ "$n" -gt 0 ] && bind "$main_git" "$host_git_view" true
+
+# Pins: rename(2) refuses only a mount point itself (EBUSY). A plain directory that holds read-only
+# mounts can be renamed when its parent is writable, and the mounts move along; the agent could
+# then put a fresh /app/.git (own config, hooks) or /app/<nested>/.mcp.json in its place for host
+# tools. So every directory between /app and a read-only mount becomes a mount point itself
+# (a writable bind onto itself). Masks need none: a moved /dev/null still masks. Docker mounts
+# parents before children. Outside /app (the gitdir at its own path) the parents are root-owned.
+pins=""
+while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    d="$(dirname "$t")"
+    while [ "$d" != /app ]; do
+        case "$d" in /app/*) ;; *) break ;; esac
+        grep -qxF -- "$d" <<< "$pins$bound" || pins="${pins}${d}"$'\n'
+        d="$(dirname "$d")"
+    done
+done <<< "$ro_under_app"
+while IFS= read -r d; do
+    [ -n "$d" ] && bind "$ws${d#/app}" "$d" false
+done <<< "$pins"
 
 mv "$tmp" "$out"
 echo "protect-paths: wrote $out"
