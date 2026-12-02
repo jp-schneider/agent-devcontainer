@@ -589,6 +589,85 @@ ro /b -> /x"
     [ ! -e "$WS/$OUT" ]
 }
 
+# --- H: Python venvs (host runs bin/, *.pth, sitecustomize.py)
+
+# mkvenv <dir>: a minimal venv as the scan sees it (a pyvenv.cfg), with a site-packages
+mkvenv() {
+    mkdir -p "$1/lib/python3.12/site-packages" "$1/bin"
+    printf 'home = /usr/bin\nversion = 3.12.0\n' > "$1/pyvenv.cfg"
+}
+
+@test "venvs: existing ones read-only under any name and depth, the source must exist" {
+    for v in .venv venv pkg/.venv .tox/py312 sub/.nox/tests; do mkvenv "$WS/$v"; done
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    for v in .venv venv pkg/.venv .tox/py312 sub/.nox/tests; do
+        has_mount "ro $WS/$v -> /app/$v"
+    done
+    # every venv bind has create_host_path: false (no empty host dir if it vanished after the scan)
+    [ "$(grep -c 'create_host_path: false' "$OUT")" -eq "$(grep -c -e "-> /app/.*venv" -e '-> /app/.*\.tox/' -e '-> /app/.*\.nox/' <<< "$MOUNTS")" ]
+    no_duplicate_targets
+}
+
+@test "venvs: .venv placeholder at the root and next to every pyproject.toml, read-only" {
+    mkdir -p "$WS/libs/a" "$WS/docs"
+    touch "$WS/libs/a/pyproject.toml" "$WS/pyproject.toml"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    for d in .venv libs/a/.venv; do
+        [ -d "$WS/$d" ] && [ -z "$(ls -A "$WS/$d")" ]
+        has_mount "ro $WS/$d -> /app/$d"
+    done
+    [ ! -e "$WS/docs/.venv" ] && [ ! -e "$WS/libs/.venv" ]
+    # parents of the nested one are pinned, so the agent can't move libs/a away and plant a new one
+    has_mount "rw $WS/libs/a -> /app/libs/a"
+    has_mount "rw $WS/libs -> /app/libs"
+    no_duplicate_targets
+}
+
+@test "venvs: no placeholder inside a venv, node_modules or .git; a pyproject dir's real venv kept" {
+    mkdir -p "$WS/web/node_modules/p" "$WS/app"
+    touch "$WS/web/node_modules/p/pyproject.toml" "$WS/app/pyproject.toml" "$G/pyproject.toml"
+    mkvenv "$WS/app/.venv"
+    touch "$WS/app/.venv/lib/python3.12/site-packages/pyproject.toml"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    [ ! -e "$WS/web/node_modules/p/.venv" ] && [ ! -e "$G/.venv" ]
+    [ ! -e "$WS/app/.venv/lib/python3.12/site-packages/.venv" ]
+    [ -f "$WS/app/.venv/pyvenv.cfg" ]
+    has_mount "ro $WS/app/.venv -> /app/app/.venv"
+    not_grep -e 'node_modules/p/.venv' -e 'site-packages' <<< "$MOUNTS"
+    no_duplicate_targets
+}
+
+@test "venvs: a placeholder from an earlier start (or any non-venv .venv) is bound once" {
+    mkdir "$WS/.venv"
+    protect "$WS"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    has_mount "ro $WS/.venv -> /app/.venv"
+    no_duplicate_targets
+}
+
+@test "venvs: symlinks aren't followed; a .venv symlink warns and isn't bound" {
+    mkvenv "$WORK/elsewhere"
+    ln -s "$WORK/elsewhere" "$WS/.venv"
+    ln -s "$WORK/elsewhere" "$WS/.venv-t.ct" # the uv toolchain's link into its volume
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "WARNING .venv is a symlink and stays writable by the agent"
+    [ -L "$WS/.venv" ]
+    not_grep -e '/app/.venv' -e 'elsewhere' <<< "$MOUNTS"
+}
+
+@test "venvs: a venv at the workspace root warns and doesn't make /app read-only" {
+    printf 'home = /usr/bin\n' > "$WS/pyvenv.cfg"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "WARNING the workspace root is a venv"
+    not_grep -- '-> /app$' <<< "$MOUNTS"
+}
+
 # --- Negative control
 
 # --- E: pins (directories above read-only mounts can't be renamed)

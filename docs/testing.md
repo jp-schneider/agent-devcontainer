@@ -34,7 +34,7 @@ BASH_UNDER_TEST=/bin/bash tests/run.sh   # scripts under test with another bash 
 
 | Suite | Covers |
 |---|---|
-| `protect-paths.bats` | read-only binds (main worktree, linked worktree, submodules, submodule workspace with generated pointer/config, `commondir` placeholder and planted-`commondir` aborts, `DEVCONTAINER_GIT_SUBMODULES_WRITABLE`, allowlisted repos and pointers), allowlist parsing (lenient spellings, comments, CRLF, ignored entries with warnings, unmatched entries), planted-repo aborts with the lines to add, secret masks (defaults, project file, `!` exceptions), awkward paths, `DEVCONTAINER_EDITABLE_BY_AGENT` |
+| `protect-paths.bats` | read-only binds (main worktree, linked worktree, submodules, submodule workspace with generated pointer/config, `commondir` placeholder and planted-`commondir` aborts, `DEVCONTAINER_GIT_SUBMODULES_WRITABLE`, allowlisted repos and pointers), allowlist parsing (lenient spellings, comments, CRLF, ignored entries with warnings, unmatched entries), planted-repo aborts with the lines to add, secret masks (defaults, project file, `!` exceptions), awkward paths, `DEVCONTAINER_EDITABLE_BY_AGENT`, Python venvs (any name/depth, `create_host_path: false`, `.venv` placeholders at the root and `pyproject.toml` dirs, none inside venvs/`node_modules`/`.git`, pinned parents, symlink and root-venv warnings) |
 | `initialize.bats` | full `initialize.sh` on a repo copy with a fake `docker`: generated files, apt lists, `DEVCONTAINER_*` from `.env`, toolchain vs. `base`, the `latex` variant, several toolchains (order, missing-overlay warning, unknown toolchain), compose order |
 | `resolve-config.bats` | compose file list per variant, failure handling |
 | `host-override.bats` | WSL detection (hooks `PROC_VERSION`, `WSL_LIB_DIR`); agent-worktrees volume and `AGENT_WORKTREES_DIR` only with `DEVCONTAINER_AGENT_WORKTREES=1` (hook `ENV_FILE`) |
@@ -86,6 +86,11 @@ After changes to the Dockerfile, compose files or host scripts:
    - Protection (each write must fail, with "Read-only file system" or "Device or resource busy"):
      `touch /app/.devcontainer/x`, `touch /app/.git/hooks/x`, `git config foo.bar 1`,
      `echo {} > /app/.claude/settings.json`, `mv /app/.vscode /app/v2`.
+   - Venvs: with a host `.venv` (`uv venv` on the host), `touch /app/.venv/x` and
+     `mv /app/.venv /app/v2` fail; without one, an empty `.venv/` appears on the host and
+     `mkdir /app/.venv/x` fails; afterwards `uv sync` and `python -m venv .venv` **on the host** fill
+     the empty placeholder; the uv toolchain's `uv sync` in the container still works; a removed
+     host venv between `initialize.sh` and the start makes the start fail, not create an empty dir.
    - `cat /app/.env` prints nothing; variables from `container.env` are in `env`.
    - `env | grep -E "HOST_HOME|LOCAL_WORKSPACE_FOLDER|GIT_COMMON_DIR"` prints nothing, while `UV_PROJECT_ENVIRONMENT` is set.
    - A commit still works: `git commit --allow-empty -m test`, then `git reset --soft HEAD~1`.

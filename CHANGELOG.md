@@ -9,6 +9,18 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 
 ## [Unreleased]
 
+### Security
+- **Host venvs in the workspace were writable by the agent.** A venv created on the host inside
+  the workspace (`.venv/`, `venv/`, `.tox/*`, …) could be changed from the container (`bin/activate`,
+  console scripts, a `*.pth` file that runs on every interpreter start); the next use on the host
+  ran that code, and since venvs are gitignored, `git diff` didn't show it. `protect-paths.sh` now
+  mounts every directory with a `pyvenv.cfg` read-only (`create_host_path: false`), and creates an
+  empty read-only `.venv/` placeholder at the workspace root and next to every `pyproject.toml`
+  where none exists, so the agent can't plant one under the default name either. Create your host
+  venv in the placeholder as usual. Not covered: venvs the agent creates during a session under
+  other names, and a `.venv` that is a symlink (the start warns); see
+  [.devcontainer/docs/security.md](.devcontainer/docs/security.md).
+
 ## [0.1.8] - 2026-12-02
 
 ### Security

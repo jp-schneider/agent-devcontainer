@@ -11,6 +11,13 @@ The agent can't modify files that the host later executes or trusts. These are m
 - git hooks/config/modules/worktrees, and `commondir` (a read-only placeholder `.`)
 - `.claude/settings*.json`, `.mcp.json`
 - `.vscode/`
+- Python venvs in the workspace (any directory with a `pyvenv.cfg`: `.venv`, `venv`, `.tox/*`, …).
+  You run them on the host, and they are gitignored, so a change wouldn't show in `git diff`.
+  Missing `.venv` directories at the workspace root and next to every `pyproject.toml` get an
+  empty read-only placeholder, so the agent can't create one there either. Create your host venv
+  in it as usual (`uv sync`, `python -m venv .venv`). The uv toolchain's container venvs
+  (`.venv-<worktree>.ct`) are unaffected. A `.venv` that is a symlink stays writable (the start
+  prints a warning); use a directory.
 
 The directories holding them (`.git/`, `.claude/`, submodules, allowlisted nested repos and the
 directories above those) can't be renamed or moved, so the protection can't be moved aside.
@@ -122,6 +129,10 @@ Known gaps, roughly by importance:
      git-aware shell prompt. `.vscode/settings.json` turns off VS Code's automatic repository
      detection, but that doesn't cover prompts or other IDEs. Avoid host-side git in the
      workspace between an agent session and the next start.
+   - A venv the agent creates during a session under another name or in another directory
+     (`venv/`, `env/`, `tools/.venv/`) is writable until the next start and may already contain
+     its code. Host tools may pick it up (VS Code's Python extension discovers venvs in the
+     workspace). Use only venvs you created on the host.
 7. **Your additions are outside the protections.**
    - **Extra mounts:** masking and the nested-repo check don't apply to them.
    - **Dev Container Features:** they run as root at build time and can enable `privileged`

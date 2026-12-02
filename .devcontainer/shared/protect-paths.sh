@@ -181,9 +181,11 @@ quote() {
 }
 bound=""          # every bind target
 ro_under_app=""   # read-only bind targets in the workspace, except /dev/null masks (see pins below)
-bind() { # <host-source> <container-target> <read_only: true|false>
+bind() { # <host-source> <container-target> <read_only: true|false> [nocreate]
     printf '      - type: bind\n        source: %s\n        target: %s\n        read_only: %s\n' \
         "$(quote "$1")" "$(quote "$2")" "$3" >> "$tmp"
+    # nocreate: fail the start if the source vanished since the scan, instead of an empty host dir
+    [ "${4:-}" = nocreate ] && printf '        bind:\n          create_host_path: false\n' >> "$tmp"
     bound="${bound}$2"$'\n'
     if [ "$3" = true ] && [ "$1" != /dev/null ]; then
         case "$2" in /app/*) ro_under_app="${ro_under_app}$2"$'\n' ;; esac
@@ -281,6 +283,53 @@ while IFS= read -r d; do
     bind "$ws/$d/.devcontainer" "/app/$d/.devcontainer" true
     protect_trusted "$d/"
 done <<< "$trees"
+
+# Python venvs: the host runs them (bin/activate, console scripts, *.pth and sitecustomize.py on
+# every interpreter start), and they are gitignored, so a change doesn't show in a diff. Every venv
+# in the workspace (a pyvenv.cfg: venv, virtualenv, uv, tox, nox, …) is read-only. A venv planted
+# during a session can't be prevented under every name, but host tools pick .venv by default: at the
+# root and next to every pyproject.toml outside a venv, a missing .venv becomes an empty read-only
+# placeholder dir. find doesn't follow symlinks (the uv toolchain's .venv-<worktree>.ct links
+# point into its volume); a .venv that is a symlink can't be bound in place and only gets a warning.
+venvs=""      # workspace-relative venv dirs
+py_dirs="."   # the root and pyproject.toml dirs: candidates for a .venv placeholder
+while IFS= read -r f; do
+    f="${f#./}"
+    case "$f" in
+        pyvenv.cfg) echo "protect-paths: WARNING the workspace root is a venv (pyvenv.cfg), not protected" >&2 ;;
+        */pyvenv.cfg) venvs="${venvs}${f%/pyvenv.cfg}"$'\n' ;;
+        */pyproject.toml) py_dirs="${py_dirs}"$'\n'"${f%/pyproject.toml}" ;;
+    esac
+done < <(find . \( -path ./.git -o -name node_modules \) -prune -o \
+    \( -name pyvenv.cfg -o -name pyproject.toml \) -type f -print 2> /dev/null)
+in_venv() { # <workspace-relative dir>: it is a venv or inside one
+    local v
+    while IFS= read -r v; do
+        [ -n "$v" ] || continue
+        case "$1/" in "$v"/*) return 0 ;; esac
+    done <<< "$venvs"
+    return 1
+}
+while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    in_venv "$d" && continue
+    p="$d/.venv"
+    [ "$d" = . ] && p=.venv
+    if [ -L "$p" ]; then
+        echo "protect-paths: WARNING $p is a symlink and stays writable by the agent (it could point it at its own venv); use a directory" >&2
+        continue
+    fi
+    in_venv "$p" && continue # a real venv, in the list already
+    if [ ! -e "$p" ] && ! mkdir "$p"; then
+        echo "protect-paths: ABORT, can't create the read-only placeholder $p" >&2
+        rm -f "$tmp"
+        exit 1
+    fi
+    venvs="${venvs}${p}"$'\n'
+done <<< "$py_dirs"
+while IFS= read -r v; do
+    [ -n "$v" ] && bind "$ws/$v" "/app/$v" true nocreate
+done <<< "$venvs"
 
 # Secrets and host-only files: /dev/null over every file matching mask-patterns.txt
 # (template defaults next to this script + optional project file; "!" lines allow)

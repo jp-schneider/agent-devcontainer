@@ -30,6 +30,11 @@ user to make the change on the host.
   `git push -u`, setting upstreams, `git submodule init` and `git worktree add` don't. Committing
   inside submodules doesn't either.
 - `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json`, `.vscode/`
+- Python venvs created on the host (`.venv/`, `venv/`, `.tox/`, …), and an empty `.venv/` at the
+  root and next to every `pyproject.toml`. Don't install into them and don't create venvs in
+  `/app` (`python -m venv`, `virtualenv`, `uv venv <dir>`): the user runs workspace venvs on the
+  host. With uv, `uv sync`/`uv run` use the container's own venv (`.venv-*.ct`); otherwise create
+  venvs outside `/app` (e.g. `~/venvs/`).
 - `.git/`, `.claude/`, submodules and allowlisted nested repos (and the directories above them)
   can't be renamed or moved: "Device or resource busy". Their contents stay writable as usual.
 - Don't create git repositories inside `/app` (`git init`, `git clone`): the next container start

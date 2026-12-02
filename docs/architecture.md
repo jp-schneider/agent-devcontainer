@@ -165,7 +165,8 @@ or `${arr[@]}` on empty arrays under `set -u`.
 | Claude Code binary | image layer | until rebuild |
 
 The `.venv-<worktree>.ct` link name doesn't collide with a `.venv` created on the host, and it
-differs between worktrees. `UV_PROJECT_ENVIRONMENT` points uv at it.
+differs between worktrees. `UV_PROJECT_ENVIRONMENT` points uv at it. Host venvs and the `.venv`
+placeholders are read-only in the container (`protect-paths.sh`, see [security.md](security.md)).
 
 **Naming.** New Docker resources use the prefix `agent-sandbox-` (`RESOURCE_PREFIX` in
 `shared/.env`), since local models run in the same sandbox. Existing resources (container, network,
