@@ -271,6 +271,9 @@ commit_in() {
     mkdir -p "$WORK/nojq"
     for f in /usr/local/bin/* /usr/bin/* /bin/*; do
         case "${f##*/}" in jq) continue ;; esac
+        # skip dangling symlinks (CI runners have some): with /bin -> usr/bin each name comes
+        # twice, and [ -e ] is false for a dangling link, so the second ln -s would fail
+        [ -e "$f" ] || continue
         [ -e "$WORK/nojq/${f##*/}" ] || ln -s "$f" "$WORK/nojq/${f##*/}"
     done
     PATH="$WORK/nojq" hook create '{"session_id":"s","name":"no-jq","cwd":"/app"}'
