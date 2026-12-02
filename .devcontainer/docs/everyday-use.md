@@ -19,5 +19,8 @@
 - **Push from the host.** The agent can commit; the container doesn't get your credentials, so
   pushing (also from VS Code's Source Control panel in the container) fails. See
   [How do I commit and push?](customizing.md#how-do-i-commit-and-push)
+- **Parallel agents:** with agent worktrees on, `claude -w <name>` gives each session its own
+  clone, and you review and merge its branch `worktree-<name>` on the host. Setup:
+  [How do agents work in parallel?](customizing.md#how-do-agents-work-in-parallel-worktrees)
 - **Adding things** (VS Code extensions, system packages, datasets, databases, GPU, permissions
   for Claude): see [customizing.md](customizing.md).

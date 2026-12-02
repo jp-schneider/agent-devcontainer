@@ -112,6 +112,14 @@ could escape the container the next time you start it or use git there.
   the container.
 - The agent has no `CAP_SYS_ADMIN`, so it can't unmount or remount. Renaming a mount point fails
   with `EBUSY`.
+- **Pins:** renaming a plain directory that *holds* read-only mounts works when its parent is
+  writable, and the mounts move along. The agent could then put a fresh `/app/.git` (its own
+  `config` and hooks) or a nested repo's `.claude/` or `.mcp.json` in its place. So every directory
+  between `/app` and a read-only mount is bound onto itself (read-write) and becomes a mount point:
+  `/app/.git`, `/app/.claude`, known nested repos, their `.git` and `.claude`, and every directory
+  above them. Masks need none (a moved `/dev/null` still masks); outside `/app` the parents are
+  root-owned. Side effect: the agent can't rename or move these directories (`git mv` of a
+  submodule fails).
 
 | Path (inside the container) | Why | Effect for the agent |
 |---|---|---|
@@ -210,6 +218,32 @@ It does so automatically, too: host VS Code detects repos in subfolders, and git
   too (it matches the `.env` pattern). A value only reaches the container if a compose file
   references it (a mount path, or `environment:`).
   Because the agent can't write it, those values are trusted.
+
+## Agent worktrees (opt-in)
+
+`DEVCONTAINER_AGENT_WORKTREES=1` replaces Claude Code's `git worktree add` (impossible here:
+`.git/worktrees` is read-only) with clones of `/app` in a named volume at `/worktrees`
+([agent-worktree](../.devcontainer/shared/bin/agent-worktree), registered as `WorktreeCreate`/
+`WorktreeRemove` hooks).
+- **Host boundary unchanged.** The volume is outside the workspace (no nested-repo scan needed) and
+  no host tool reads it. Into `/app/.git` go only objects and refs, which the agent can already
+  write. Receive hooks are `/app`'s read-only ones.
+- **The script is root-owned in the image** (`/usr/local/bin/agent-worktree`); the hook command
+  prefers it over the workspace copy, so neither a clone nor a `PATH` entry can replace it.
+- **Clones get `/app`'s `.claude/settings*.json` and `.mcp.json`** (skip-worktree), so a start
+  branch with other settings doesn't bring its hooks into `claude --worktree` sessions. Subagents
+  use the parent session's settings anyway (checked with Claude Code 2.1.333). Inside a clone the
+  agent can still edit them, and the clone's git config, as it can edit code in `/app`. That
+  stays inside the container (no host tool reads the volume).
+- **`agent-worktree push` refuses** commits touching `.devcontainer/`, `.vscode/`,
+  `.claude/settings*.json`, `.mcp.json`, `.gitmodules` at any depth. This is an **accident guard**,
+  not a boundary: the agent can bypass it (its own push command, `git fetch` from `/app`, plumbing
+  in `/app`). Changed host-trusted files only matter once you check such a branch out on the
+  host; review `git diff <base>...worktree-<name> -- .devcontainer .vscode .claude .mcp.json` first.
+- **Identity:** `initialize.sh` writes the host's `user.name`/`user.email` to
+  `.devcontainer/.generated/git-identity.gitconfig` (readable in the container); clones include it.
+- **On the host** the hook makes a git worktree in `<repo>.worktrees/<name>` next to the repo,
+  because Claude Code's default (`.claude/worktrees/` inside it) would abort the next start.
 
 ## What the container can see about the host (not confidential)
 

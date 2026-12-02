@@ -8,6 +8,7 @@ load helpers
 setup() {
     setup_workdir
     fake_docker
+    unset AGENT_WORKTREES_DIR # set in containers with agent worktrees on; post-start.sh would print their summary
     WS="$WORK/ws"
     GEN="$WS/.devcontainer/.generated"
     mkdir -p "$GEN"
@@ -128,4 +129,51 @@ for v in d["services"]["claude-code"]["volumes"]:
     [ "$status" -eq 0 ]
     output_has "volume name nm-a_b already used"
     [ "$(grep -c 'type: volume' "$GEN/compose.node.yml")" = 1 ]
+}
+
+# uv post-start.sh (venv links into the virtualenvs volume); always with an explicit root, never /app
+uv_link() { # <root> [<venvs-dir>]
+    UV_VENVS_ROOT="$WORK/venvs" UV_PROJECT_ENVIRONMENT=.venv-t.ct \
+        run "$BASH_UNDER_TEST" "$SHARED/toolchains/uv/post-start.sh" "$@"
+}
+
+@test "uv post-start: every pyproject dir gets a link into UV_VENVS_ROOT; slugs from the path" {
+    R="$WORK/root"
+    mkdir -p "$R/libs/a" "$R/.git/x" "$R/web/node_modules/p"
+    touch "$R/pyproject.toml" "$R/libs/a/pyproject.toml" "$R/.git/x/pyproject.toml" "$R/web/node_modules/p/pyproject.toml"
+    uv_link "$R/"
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$R/.venv-t.ct")" = "$WORK/venvs/root" ]
+    [ "$(readlink "$R/libs/a/.venv-t.ct")" = "$WORK/venvs/libs_a" ]
+    [ -d "$WORK/venvs/root" ] && [ -d "$WORK/venvs/libs_a" ]
+    [ ! -e "$R/.git/x/.venv-t.ct" ] && [ ! -e "$R/web/node_modules/p/.venv-t.ct" ]
+    [ "$(ls "$WORK/venvs" | tr '\n' ' ')" = "libs_a root " ]
+}
+
+@test "uv post-start: an existing link is kept, a real directory is skipped with a warning" {
+    R="$WORK/root"
+    mkdir -p "$R/a" "$R/b/.venv-t.ct" "$WORK/elsewhere"
+    touch "$R/a/pyproject.toml" "$R/b/pyproject.toml"
+    ln -s "$WORK/elsewhere" "$R/a/.venv-t.ct"
+    uv_link "$R"
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$R/a/.venv-t.ct")" = "$WORK/elsewhere" ]
+    [ -d "$R/b/.venv-t.ct" ] && [ ! -L "$R/b/.venv-t.ct" ]
+    output_has "b/.venv-t.ct exists and is not a symlink, skipping"
+}
+
+@test "uv post-start: a second argument replaces UV_VENVS_ROOT (agent-worktree clones)" {
+    R="$WORK/clone"
+    mkdir -p "$R"
+    touch "$R/pyproject.toml"
+    uv_link "$R" "$WORK/venvs-worktrees/clone"
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$R/.venv-t.ct")" = "$WORK/venvs-worktrees/clone/root" ]
+    [ ! -e "$WORK/venvs" ]
+}
+
+@test "uv compose: the uv cache is on the virtualenvs volume (hardlinks need one mount)" {
+    Y="$SHARED/toolchains/uv/compose.yml"
+    grep -qx '      UV_CACHE_DIR: /home/vscode/.virtualenvs/.uv-cache' "$Y"
+    grep -qx '      - virtualenvs:/home/vscode/.virtualenvs' "$Y"
 }

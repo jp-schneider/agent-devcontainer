@@ -9,6 +9,49 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-02
+
+### Security
+- **Protected paths could be moved aside.** A directory that only *holds* read-only mounts
+  (`/app/.git`, `/app/.claude`, a nested repo's `.git` or `.claude`, or any directory above them)
+  could be renamed by the agent, the mounts moving along; a fresh `.git` with its own `config` and
+  hooks, or a `.claude/settings.json` with hooks, could then take its place and run on the host.
+  `protect-paths.sh` now binds every such directory onto itself, so it is a mount point and
+  renaming fails with "Device or resource busy". Contents stay writable; the agent can no longer
+  rename or `git mv` these directories (submodules, allowlisted nested repos).
+
+### Added
+- **Agent worktrees in the container (opt-in).** `DEVCONTAINER_AGENT_WORKTREES=1` in `.env`:
+  `claude --worktree` and subagents with `isolation: worktree` get a full clone of `/app` in the
+  volume `agent-sandbox-<worktree>-worktrees` at `/worktrees` (survives rebuilds, never read by the
+  host), on branch `worktree-<name>` from the workspace's commit (`AGENT_WORKTREE_BASE` in
+  `container.env` for another start point). The new `agent-worktree` command (root-owned in the
+  image) serves Claude Code's `WorktreeCreate`/`WorktreeRemove` hooks, now in
+  `shared/claude-settings.default.json` (existing projects: copy the `hooks` section, see
+  `.devcontainer/docs/customizing.md#how-do-agents-work-in-parallel-worktrees`), and offers `push`
+  (branch into `/app`; refuses commits touching host-trusted paths, an accident guard), `list`,
+  `remove` (keeps unpushed or uncommitted work unless `--force`), `prune` and a summary line at every
+  start. Clones get `/app`'s `.claude/settings*.json` and `.mcp.json` and commit with the host's git
+  identity (`.devcontainer/.generated/git-identity.gitconfig`, written by `initialize.sh`). With the
+  uv toolchain, each clone gets its own venvs on the virtualenvs volume, removed with the clone.
+  Rebuild needed.
+
+### Changed
+- **Claude Code worktrees on the host** (with the new hooks) go to `<repo>.worktrees/<name>` next to
+  the repo instead of `.claude/worktrees/` inside it, which aborted the next container start.
+- **`.devcontainer/allowed-nested-git.txt` is easier to get right.** Before, only the exact
+  directory (`libs/foo`) matched; `libs/foo/.git`, `./libs/foo`, `libs/foo/`, Windows line endings
+  or a comment silently didn't, and the start aborted with the same message. Now these spellings
+  are accepted, `#` comments work (whole line or after an entry), entries that are ignored
+  (absolute, `..`, the workspace itself) or match no nested repo produce a warning, and the abort
+  message prints the exact lines to add. Entries that worked before still work. See
+  `.devcontainer/docs/security.md#protected-paths`.
+- **uv: the cache is on the virtualenvs volume** (`UV_CACHE_DIR=~/.virtualenvs/.uv-cache`), per
+  project. It survives rebuilds, and uv hardlinks packages into the venvs instead of copying them
+  (measured: torch CPU, 800 MB → about 6 MB per extra venv, 2.0 s → 0.4 s). Opt out with
+  `UV_LINK_MODE=copy` in `container.env`. The old cache in the container is dropped; the first
+  sync after the rebuild downloads again. Rebuild needed.
+
 ## [0.1.7] - 2026-11-05
 
 ### Added

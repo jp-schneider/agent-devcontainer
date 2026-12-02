@@ -68,8 +68,48 @@ resolve_pointer() {
     (cd "$(dirname "$1")" 2> /dev/null && cd "$gitdir" 2> /dev/null && pwd -P) || true
 }
 
+# --- Allowlist of nested repos: each line is a repo's directory, relative to the workspace root
+# (e.g. "libs/foo" for libs/foo/.git). Lenient about spelling, so a near-miss doesn't silently fail
+# to match: blank lines and comments ("#" at the start of a line, or after whitespace) are skipped;
+# CR (Windows line endings), surrounding whitespace, leading "./", trailing "/" and a trailing "/.git"
+# are stripped. A "#" inside a name ("a#b") stays part of it. Absolute paths, ".."
+# and the workspace itself are ignored with a warning. Ignoring an entry only ever allows less.
+allowed="" # normalized entries, one per line
+allowlist_warn() { echo "protect-paths: WARNING, $allowlist: $*" >&2; }
+if [ -f "$allowlist" ]; then
+    n=0
+    while IFS= read -r e || [ -n "$e" ]; do
+        n=$((n + 1))
+        case "$e" in "" | "#"*) continue ;; esac
+        orig="$e"
+        case "$e" in
+            /*)
+                allowlist_warn "line $n ('$orig') is an absolute path, ignored; use the path relative to the workspace root"
+                continue
+                ;;
+        esac
+        while :; do case "$e" in ./*) e="${e#./}" ;; *) break ;; esac; done
+        while :; do case "$e" in */) e="${e%/}" ;; *) break ;; esac; done
+        case "$e" in .git | */.git) e="${e%.git}" ;; esac
+        while :; do case "$e" in */) e="${e%/}" ;; *) break ;; esac; done
+        case "/$e/" in
+            */../*)
+                allowlist_warn "line $n ('$orig') contains '..', ignored; nested repos must be inside the workspace"
+                continue
+                ;;
+        esac
+        if [ -z "$e" ] || [ "$e" = . ]; then
+            allowlist_warn "line $n ('$orig') names the workspace itself, ignored; its own repo needs no entry"
+            continue
+        fi
+        allowed="${allowed}${e}"$'\n'
+    done < <(tr -d '\r' < "$allowlist" | sed -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+fi
+allowed_hits="" # entries that matched a nested repo
+
 # --- Nested repositories. Known ones are protected like the main repo; unknown ones abort.
 violations=""
+suggest=""        # allowlist lines for the violations
 nested_gitdirs="" # host gitdirs of allowlisted nested repos inside the workspace
 pointers=""       # workspace-relative .git pointer files (submodules, allowlisted)
 trees=""          # workspace-relative working trees of known nested repos
@@ -77,8 +117,10 @@ while IFS= read -r g; do
     rel="${g#./}"
     resolved=""
     [ -f "$g" ] && resolved="$(resolve_pointer "$g")"
-    if [ -f "$allowlist" ] && grep -qxF "$(dirname "$rel")" "$allowlist"; then
-        trees="${trees}$(dirname "$rel")"$'\n'
+    dir="$(dirname "$rel")"
+    if [ -n "$allowed" ] && printf '%s' "$allowed" | grep -qxF -- "$dir"; then
+        allowed_hits="${allowed_hits}${dir}"$'\n'
+        trees="${trees}${dir}"$'\n'
         if [ -d "$g" ]; then
             nested_gitdirs="${nested_gitdirs}${ws}/${rel}"$'\n'
         else
@@ -105,15 +147,27 @@ while IFS= read -r g; do
         esac
     fi
     violations="${violations}  ${rel}"$'\n'
+    suggest="${suggest}  ${dir}"$'\n'
 done < <(find . -path ./.git -prune -o -name .git -print 2> /dev/null)
+
+# Entries that match nothing: typos, stale entries, or a spelling the normalization doesn't cover
+while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    printf '%s' "$allowed_hits" | grep -qxF -- "$e" && continue
+    allowlist_warn "'$e' matches no nested repository (expected $e/.git), ignored"
+done <<EOF
+$allowed
+EOF
 
 if [ -n "$violations" ]; then
     {
         echo "protect-paths: ABORT, nested git repositories found in the workspace:"
         printf '%s' "$violations"
         echo "Host git would use their hooks and config. Remove them; convert old-style submodules"
-        echo "with 'git submodule absorbgitdirs'; or, if intended, list the directory (relative to"
-        echo "the workspace root, one per line) in $allowlist."
+        echo "with 'git submodule absorbgitdirs'; or, if intended, allow them (they are then protected"
+        echo "like the main repo) by adding these lines to $allowlist:"
+        printf '%s' "$suggest"
+        echo "Each line is the repository's directory relative to the workspace root, not its .git."
     } >&2
     exit 1
 fi
@@ -125,9 +179,15 @@ tmp="$out.tmp"
 quote() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/''/g; s/\\\$/\$\$/g")"
 }
+bound=""          # every bind target
+ro_under_app=""   # read-only bind targets in the workspace, except /dev/null masks (see pins below)
 bind() { # <host-source> <container-target> <read_only: true|false>
     printf '      - type: bind\n        source: %s\n        target: %s\n        read_only: %s\n' \
         "$(quote "$1")" "$(quote "$2")" "$3" >> "$tmp"
+    bound="${bound}$2"$'\n'
+    if [ "$3" = true ] && [ "$1" != /dev/null ]; then
+        case "$2" in /app/*) ro_under_app="${ro_under_app}$2"$'\n' ;; esac
+    fi
 }
 # protect_trusted <prefix>: paths in a working tree that the host trusts when it is opened on its own
 # (VS Code, Claude Code); "" for the workspace, "<dir>/" for a nested repo. A path must exist to be
@@ -306,6 +366,26 @@ while IFS= read -r p; do
     bind "$src" "/app/$p" true
 done <<< "$pointers"
 [ "$n" -gt 0 ] && bind "$main_git" "$host_git_view" true
+
+# Pins: rename(2) refuses only a mount point itself (EBUSY). A plain directory that holds read-only
+# mounts can be renamed when its parent is writable, and the mounts move along; the agent could
+# then put a fresh /app/.git (own config, hooks) or /app/<nested>/.mcp.json in its place for host
+# tools. So every directory between /app and a read-only mount becomes a mount point itself
+# (a writable bind onto itself). Masks need none: a moved /dev/null still masks. Docker mounts
+# parents before children. Outside /app (the gitdir at its own path) the parents are root-owned.
+pins=""
+while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    d="$(dirname "$t")"
+    while [ "$d" != /app ]; do
+        case "$d" in /app/*) ;; *) break ;; esac
+        grep -qxF -- "$d" <<< "$pins$bound" || pins="${pins}${d}"$'\n'
+        d="$(dirname "$d")"
+    done
+done <<< "$ro_under_app"
+while IFS= read -r d; do
+    [ -n "$d" ] && bind "$ws${d#/app}" "$d" false
+done <<< "$pins"
 
 mv "$tmp" "$out"
 echo "protect-paths: wrote $out"

@@ -5,6 +5,10 @@ services:
       # From shared/.env (written by init-host.sh); used by uv and post-start.sh
       UV_VENVS_ROOT: ${UV_VENVS_ROOT}
       UV_PROJECT_ENVIRONMENT: ${UV_PROJECT_ENVIRONMENT}
+      # On the virtualenvs volume (per project): survives rebuilds, and uv hardlinks packages into
+      # the venvs instead of copying (only possible within one mount). UV_LINK_MODE=copy in
+      # container.env opts out.
+      UV_CACHE_DIR: /home/vscode/.virtualenvs/.uv-cache
     volumes:
       # Persist uv Python versions and virtualenvs to speed up Python environment setup and avoid permission issues
       - uv-python-versions:/home/vscode/.local/share/uv/python

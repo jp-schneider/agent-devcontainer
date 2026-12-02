@@ -61,6 +61,13 @@ mkdir -p .devcontainer/.generated
 # volumes, which take the ownership of that directory on first mount. Toolchain init-host.sh
 # scripts append to it. Always written, so the Dockerfile can COPY it.
 : > .devcontainer/.generated/mountpoints.txt
+# The host's git identity (user.name/user.email as git sees them here), included by every agent
+# worktree clone (shared/bin/agent-worktree) so agents commit as the user. Empty if unset.
+identity=.devcontainer/.generated/git-identity.gitconfig
+: > "$identity"
+for k in user.name user.email; do
+    v="$(git config "$k" 2> /dev/null)" && [ -n "$v" ] && git config -f "$identity" "$k" "$v"
+done
 
 # A toolchain whose overlay is missing from the variant's compose list would be installed in the
 # image without its volumes and environment (same extraction as resolve-config.sh)

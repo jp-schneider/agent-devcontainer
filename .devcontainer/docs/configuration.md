@@ -59,12 +59,14 @@ container, so the agent can't read or change them). They take effect at the next
 |---|---|
 | `DEVCONTAINER_GIT_SUBMODULES_WRITABLE=1` | Commits inside submodules, nested ones too: their gitdirs become writable, hooks/config/`modules/`/`worktrees/`/`commondir` stay read-only. See [security.md](security.md#protected-paths). |
 | `DEVCONTAINER_EDITABLE_BY_AGENT=1` | Leaves `.devcontainer/` writable, for developing the template itself. **Removes a protection:** the agent can change what runs on your host at the next start. Don't use it in projects. |
+| `DEVCONTAINER_AGENT_WORKTREES=1` | Agent worktrees in the container: `claude --worktree` and subagents with `isolation: worktree` get their own clone of the workspace in the volume `agent-sandbox-<worktree>-worktrees` at `/worktrees`. Needs a rebuild the first time. See [customizing.md](customizing.md#how-do-agents-work-in-parallel-worktrees). |
 | `DEVCONTAINER_LMSTUDIO_URL=http://<host>:1234` | LM Studio server for the host overlay (default `http://host.docker.internal:1234`). See [customizing.md](customizing.md#how-do-i-use-local-models-lm-studio). |
 | `DEVCONTAINER_LMSTUDIO_MODELS_DIR=<path>` | Model folder for the sidecar overlay (default `~/.lmstudio/models`). |
 | `DEVCONTAINER_<YOUR_NAME>=…` | Your own compose-time variables, e.g. mount sources in `compose.project.yml`. See [customizing.md](customizing.md#how-do-i-mount-other-files-or-folders-datasets-model-weights-). |
 
-- **The two switches must match exactly** `NAME=1` on a line of its own: no spaces, quotes or
-  `export`. Anything else counts as off. Both print a warning at every start while on.
+- **The switches must match exactly** `NAME=1` on a line of its own: no spaces, quotes or
+  `export`. Anything else counts as off. The two that remove a protection
+  (`…_SUBMODULES_WRITABLE`, `…_EDITABLE_BY_AGENT`) print a warning at every start while on.
 - **Unprefixed lines never reach compose or the container;** `container.env` is the file for
   environment variables inside the container (see above).
 
@@ -145,6 +147,14 @@ For conda, use Miniforge (conda-forge), not the Anaconda `defaults` channel, whi
   `<project>/.venv-<worktree>.ct` into it for every `pyproject.toml` under `/app`, and
   `UV_PROJECT_ENVIRONMENT` points uv at that link. `.gitignore` ignores these links and a plain
   `.venv`; the patterns have no trailing slash, because git treats a symlink as a file.
+- **uv cache:** `UV_CACHE_DIR` is on the same volume (`~/.virtualenvs/.uv-cache`). It survives
+  rebuilds, and uv hardlinks packages from it into the venvs instead of copying them (hardlinks
+  can't cross mounts). An extra venv with the same packages then costs almost no disk. Trade-off:
+  patching an installed package in place changes it in every venv that shares it. To undo,
+  run `uv cache clean <pkg>` and `uv sync --reinstall-package <pkg>`. Opt out with `UV_LINK_MODE=copy` in
+  `container.env`. Shrink the cache with `uv cache prune`.
+- **Agent worktrees:** each clone gets its own venvs in `~/.virtualenvs/<worktree>-devcontainer-worktrees/<name>/`
+  on the same volume. `agent-worktree remove`/`prune` delete them with the clone.
 - **uv's Python installs:** they're shared across all projects in the external volume
   `claude-code-uv-python-versions`, which `init-host.sh` creates.
 

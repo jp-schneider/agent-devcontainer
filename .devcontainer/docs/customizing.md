@@ -323,10 +323,77 @@ who you are and how you like to work, so it stays out of the repo.
 - **The workspace itself as a submodule of another repo:** yes, open the submodule's folder. Only
   its own gitdir is mounted, not the superproject (see
   [security.md](security.md#protected-paths)).
-- **Other nested repositories:** the start aborts. If you need one, list its directory in
-  `.devcontainer/allowed-nested-git.txt` (one path per line); it is then protected like the main
-  repo.
+- **Other nested repositories:** the start aborts and prints the line to add. If you need one,
+  list its directory (relative to the workspace root, e.g. `libs/foo`, not `libs/foo/.git`) in
+  `.devcontainer/allowed-nested-git.txt`; it is then protected like the main repo. Format and
+  example: [security.md](security.md#protected-paths).
 - **Clones the agent makes** belong in `/tmp`.
+
+### How do agents work in parallel (worktrees)?
+
+Claude Code gives an agent its own checkout with `claude --worktree <name>` or, for a subagent,
+`isolation: worktree`. Plain git worktrees don't work in the container (`.git/worktrees` is
+read-only, and a worktree inside the workspace aborts the next start), so the template replaces
+them through Claude Code's `WorktreeCreate`/`WorktreeRemove` hooks
+([agent-worktree](../shared/bin/agent-worktree)).
+
+**Set it up** (once per project, on the host):
+1. Add `DEVCONTAINER_AGENT_WORKTREES=1` to `.env`.
+2. Register the hooks. New projects have them in `.claude/settings.json` (a `hooks` section with
+   `WorktreeCreate` and `WorktreeRemove`, from `shared/claude-settings.default.json`). In an existing
+   project, merge them into `.claude/settings.json` (shared with everyone using the repo) or
+   `.claude/settings.local.json` (only you, gitignored). Other hook events are kept:
+   ```bash
+   f=.claude/settings.json   # or .claude/settings.local.json
+   [ -s "$f" ] || echo '{}' > "$f"
+   jq -s '.[0] * {hooks: .[1].hooks}' "$f" .devcontainer/shared/claude-settings.default.json > "$f.tmp" && mv "$f.tmp" "$f"
+   ```
+   Both files are read-only in the container, so this is a host step.
+3. Rebuild the container (**"Dev Containers: Rebuild Container"**).
+4. Check in a container terminal: `echo $AGENT_WORKTREES_DIR` prints `/worktrees`, and
+   `claude -w try` starts in `/worktrees/try`. Afterwards `agent-worktree remove try`.
+
+**Use it:**
+- **Parallel sessions:** one terminal per task, `claude -w <name>`. Within a session, Claude Code
+  can also start subagents with `isolation: worktree` (clones named `agent-<id>`). Each clone is a
+  full clone of `/app` in `/worktrees/<name>` (a Docker volume: survives restarts and rebuilds,
+  never read by the host), on branch `worktree-<name>`, starting from the workspace's current
+  commit. Another start point: `AGENT_WORKTREE_BASE=<branch or commit>` in `container.env`.
+- **Getting work back:** the agent commits and runs `agent-worktree push` in its clone (ask for it
+  before you end a session). The branch then exists in the workspace repo as `worktree-<name>`.
+  Review and merge it on the host:
+  ```bash
+  git log --oneline HEAD..worktree-<name>
+  git diff HEAD...worktree-<name> -- .devcontainer .vscode .claude .mcp.json .gitmodules   # expect nothing
+  git merge worktree-<name> && git branch -d worktree-<name>
+  ```
+  Push refuses commits that touch `.devcontainer/`, `.vscode/`, `.claude/settings*.json`,
+  `.mcp.json` or `.gitmodules`: make such changes yourself on the host. This is a guard against
+  accidents, not a security boundary (see [security.md](security.md#protected-paths)), hence the
+  `git diff` above.
+- **Commit identity:** clones commit as you: `initialize.sh` takes `user.name`/`user.email` from
+  your host git config (`GIT_AUTHOR_*`/`GIT_COMMITTER_*` in `container.env` still take precedence).
+- **Settings in clones:** `.claude/settings*.json` and `.mcp.json` are copied from the workspace
+  when the clone is made, whatever the start branch contains.
+- **Cleaning up:** `agent-worktree list` shows the clones with unpushed commits and uncommitted
+  changes; `agent-worktree prune` removes the ones without either (asks first; `--yes` doesn't).
+  Every container start prints a one-line summary. Claude Code keeps subagent worktrees, so prune
+  now and then. `agent-worktree remove [--force] <name>` removes one. A VS Code task for it, in
+  your `.vscode/tasks.json` on the host:
+  ```json
+  { "label": "Prune agent worktrees", "type": "shell", "command": "agent-worktree prune" }
+  ```
+- **Error messages:** see [troubleshooting.md](troubleshooting.md).
+- **On the host,** the same hooks make a normal git worktree next to the repo
+  (`<repo>.worktrees/<name>`) instead of Claude Code's default `.claude/worktrees/`, which would
+  abort the next container start. You can open it as its own devcontainer.
+- **Environments:** each clone builds its own (`uv run`, `npm install`). With the uv toolchain its
+  venvs hardlink packages from the uv cache, so they cost almost no extra disk
+  ([configuration.md](configuration.md#uv-details)). It can't share the workspace's venv: the
+  project is installed editable, so a shared venv runs the workspace's code in the clone, and a sync
+  in the clone switches the workspace to the clone's code.
+- **Limits:** all clones share one container (processes, ports, GPU). For long-lived parallel work
+  with full separation, use host worktrees, each opened as its own devcontainer.
 
 ### How do I use local models (LM Studio)?
 
