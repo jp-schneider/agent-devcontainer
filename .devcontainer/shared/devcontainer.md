@@ -42,6 +42,16 @@ user to make the change on the host.
 
 This prevents malicious code from pushing to remote repositories.
 
+## Worktrees (only if `$AGENT_WORKTREES_DIR` is set)
+- `claude --worktree` and subagents with `isolation: worktree` get a clone of `/app` in
+  `/worktrees/<name>` on branch `worktree-<name>`. `git worktree add` itself doesn't work here.
+- Bring work back with `agent-worktree push` in the clone: it creates or updates the branch
+  `worktree-<name>` in `/app`. Don't push or fetch around it. It refuses commits touching
+  `.devcontainer/`, `.vscode/`, `.claude/settings*.json`, `.mcp.json` or `.gitmodules`; ask the user
+  to make those changes on the host.
+- `agent-worktree list` shows the clones; `agent-worktree remove <name>` removes one without
+  unpushed or uncommitted work. Don't delete clones with work in them.
+
 ## File System
 - Project is at `/app` (same as app container)
 

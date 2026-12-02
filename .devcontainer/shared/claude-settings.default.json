@@ -62,5 +62,27 @@
       "Edit(**/terraform.tfstate)",
       "Edit(**/terraform.tfstate.backup)"
     ]
+  },
+  "hooks": {
+    "WorktreeCreate": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=/usr/local/bin/agent-worktree; [ -x \"$f\" ] || f=\"$CLAUDE_PROJECT_DIR/.devcontainer/shared/bin/agent-worktree\"; exec bash \"$f\" hook-create"
+          }
+        ]
+      }
+    ],
+    "WorktreeRemove": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=/usr/local/bin/agent-worktree; [ -x \"$f\" ] || f=\"$CLAUDE_PROJECT_DIR/.devcontainer/shared/bin/agent-worktree\"; exec bash \"$f\" hook-remove"
+          }
+        ]
+      }
+    ]
   }
 }

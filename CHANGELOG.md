@@ -9,6 +9,25 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 
 ## [Unreleased]
 
+### Added
+- **Agent worktrees in the container (opt-in).** `DEVCONTAINER_AGENT_WORKTREES=1` in `.env`:
+  `claude --worktree` and subagents with `isolation: worktree` get a full clone of `/app` in the
+  volume `agent-sandbox-<worktree>-worktrees` at `/worktrees` (survives rebuilds, never read by the
+  host), on branch `worktree-<name>` from the workspace's commit (`AGENT_WORKTREE_BASE` in
+  `container.env` for another start point). The new `agent-worktree` command (root-owned in the
+  image) serves Claude Code's `WorktreeCreate`/`WorktreeRemove` hooks, now in
+  `shared/claude-settings.default.json` (existing projects: copy the `hooks` section, see
+  `.devcontainer/docs/customizing.md#how-do-agents-work-in-parallel-worktrees`), and offers `push`
+  (branch into `/app`; refuses commits touching host-trusted paths, an accident guard), `list`,
+  `remove` (keeps unpushed or uncommitted work unless `--force`), `prune` and a summary line at every
+  start. Clones get `/app`'s `.claude/settings*.json` and `.mcp.json` and commit with the host's git
+  identity (`.devcontainer/.generated/git-identity.gitconfig`, written by `initialize.sh`).
+  Rebuild needed.
+
+### Changed
+- **Claude Code worktrees on the host** (with the new hooks) go to `<repo>.worktrees/<name>` next to
+  the repo instead of `.claude/worktrees/` inside it, which aborted the next container start.
+
 ## [0.1.7] - 2026-11-05
 
 ### Added

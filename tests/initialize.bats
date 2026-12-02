@@ -171,6 +171,21 @@ apt_list() {
     [ -f "$GEN/mountpoints.txt" ]
 }
 
+@test "git identity for agent worktrees: the host's user.name/email, empty file when unset" {
+    git -C "$WS" config user.name "Host User"
+    git -C "$WS" config user.email host@example.com
+    init base
+    [ "$status" -eq 0 ]
+    [ "$(git config -f "$GEN/git-identity.gitconfig" user.name)" = "Host User" ]
+    [ "$(git config -f "$GEN/git-identity.gitconfig" user.email)" = host@example.com ]
+    git -C "$WS" config --unset user.name
+    git -C "$WS" config --unset user.email
+    init base
+    [ "$status" -eq 0 ]
+    [ -f "$GEN/git-identity.gitconfig" ]
+    [ ! -s "$GEN/git-identity.gitconfig" ]
+}
+
 @test "toolchains: several run their init-host.sh in the given order" {
     echo '{}' > "$WS/package.json"
     init python-uv-cpu uv node

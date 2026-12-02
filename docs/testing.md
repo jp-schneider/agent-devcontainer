@@ -91,6 +91,14 @@ After changes to the Dockerfile, compose files or host scripts:
    - VS Code: Source Control still shows the main repo (with `git.autoRepositoryDetection: false`
      it may need "Git: Open Repository" once; note which), and a planted repo is **not** auto-opened.
    - `echo x > /app/.git/commondir` fails (read-only); `cat /app/.git/commondir` prints `.`.
+   - Agent worktrees, off (default): `echo "$AGENT_WORKTREES_DIR"` is empty, `claude -w t` fails
+     with the hint to set `DEVCONTAINER_AGENT_WORKTREES=1`. On (`=1`, rebuild): `findmnt /worktrees`
+     shows the volume, owned by the user; `claude -w t` starts in `/worktrees/t`; a subagent with
+     `isolation: worktree` works in `/worktrees/agent-…`; a commit there and `agent-worktree push`
+     create `worktree-t` in `/app` with your host identity as author; `agent-worktree list` and
+     `prune` behave; the clone survives a rebuild; the start prints the summary line;
+     `ls -l /usr/local/bin/agent-worktree` is root-owned. On the host, `claude -w h` creates
+     `../<repo>.worktrees/h` and the next container start doesn't abort.
    - With `DEVCONTAINER_GIT_SUBMODULES_WRITABLE=1`: a commit inside a submodule works, nested too;
      `touch <submodule gitdir>/hooks/x` and `mkdir /app/.git/modules/new` fail.
    - Submodule workspace (open a submodule B of some repo A): `git status` and a commit work in

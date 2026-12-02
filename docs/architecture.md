@@ -157,6 +157,7 @@ or `${arr[@]}` on empty arrays under `set -u`.
 | Claude config | volume `claude-code-<worktree>-config` | per worktree |
 | Claude account state, bash history | bind mounts from `.claude-docker/` (gitignored) | per worktree, on host |
 | uv venvs | volume `claude-code-<worktree>-virtualenvs`, symlinked from `<project>/.venv-<worktree>.ct` | per worktree |
+| Agent worktrees (opt-in, `DEVCONTAINER_AGENT_WORKTREES=1`) | volume `agent-sandbox-<worktree>-worktrees` at `/worktrees`, one clone of `/app` per Claude Code worktree (`shared/bin/agent-worktree`, declared in `compose.host.yml` by `host-override.sh`) | per worktree, until pruned |
 | uv Python installs | external volume `claude-code-uv-python-versions` | shared by all projects |
 | node_modules (node) | volume `agent-sandbox-<worktree>-nm-<dir>` per package dir, mounted at its `node_modules` | per worktree |
 | Node versions (fnm) | external volume `agent-sandbox-node-fnm` | shared by all projects |
