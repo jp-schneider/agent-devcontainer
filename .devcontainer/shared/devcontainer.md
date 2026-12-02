@@ -42,15 +42,27 @@ user to make the change on the host.
 
 This prevents malicious code from pushing to remote repositories.
 
-## Worktrees (only if `$AGENT_WORKTREES_DIR` is set)
-- `claude --worktree` and subagents with `isolation: worktree` get a clone of `/app` in
-  `/worktrees/<name>` on branch `worktree-<name>`. `git worktree add` itself doesn't work here.
-- Bring work back with `agent-worktree push` in the clone: it creates or updates the branch
-  `worktree-<name>` in `/app`. Don't push or fetch around it. It refuses commits touching
-  `.devcontainer/`, `.vscode/`, `.claude/settings*.json`, `.mcp.json` or `.gitmodules`; ask the user
-  to make those changes on the host.
-- `agent-worktree list` shows the clones; `agent-worktree remove <name>` removes one without
-  unpushed or uncommitted work. Don't delete clones with work in them.
+## Worktrees
+- `git worktree add` doesn't work here, and clones under `/app` abort the next start. For an
+  isolated checkout use `claude --worktree <name>` or a subagent with `isolation: worktree`.
+- If that fails with "agent worktrees are off" or "could not confirm that this repository's .git
+  entry belongs to the folder", tell the user. Enabling it is a host step. Don't work around it.
+- When it works (`$AGENT_WORKTREES_DIR` is set), you get a full clone of `/app` in
+  `/worktrees/<name>` on branch `worktree-<name>`. Run tests there. Venvs and `node_modules` aren't
+  cloned. With uv, the clone's `.venv-*.ct` links already point to its own (empty) venvs, and
+  `uv run` fills them from the cache (hardlinks, cheap). `npm install` uses npm's cache. Don't
+  relink them to `/app`'s venvs or `node_modules`. The project is installed editable, so the clone
+  would import `/app`'s code, and a sync in the clone switches `/app` to the clone's code.
+- Before you finish, commit, then run `agent-worktree push` in the clone. It creates or updates the
+  branch `worktree-<name>` in `/app`. Tell the user the branch name. Work that isn't pushed stays
+  in the clone, which the user can't see from the host. Don't push or fetch around it.
+- `push` refuses commits touching `.devcontainer/`, `.vscode/`, `.claude/settings*.json`,
+  `.mcp.json` or `.gitmodules`. Leave those changes out and describe them to the user, who makes
+  them on the host. `.claude/settings*.json` and `.mcp.json` in a clone are copies of `/app`'s,
+  and changes to them aren't committed.
+- `agent-worktree list` shows the clones. `agent-worktree remove <name>` removes one without
+  unpushed or uncommitted work. Don't use `--force` or delete clones with work in them unless the
+  user asks.
 
 ## File System
 - Project is at `/app` (same as app container)

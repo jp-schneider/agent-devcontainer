@@ -24,7 +24,8 @@
 #        agent-worktree push [<dir>]                   container: the clone's branch -> a branch in /app
 #        agent-worktree list | status | prune [--yes]  container: clones, their state, cleanup
 # Test hooks: AGENT_WORKTREE_APP (default /app), AGENT_WORKTREE_IN_CONTAINER (1/0, default: detected),
-# AGENT_WORKTREE_IDENTITY (default: <app>/.devcontainer/.generated/git-identity.gitconfig).
+# AGENT_WORKTREE_IDENTITY (default: <app>/.devcontainer/.generated/git-identity.gitconfig),
+# AGENT_WORKTREE_LINK_VENVS (default: the uv toolchain's post-start.sh in the image).
 set -uo pipefail
 
 app="${AGENT_WORKTREE_APP:-/app}"
@@ -34,6 +35,10 @@ identity="${AGENT_WORKTREE_IDENTITY:-$app/.devcontainer/.generated/git-identity.
 protected_re='(^|/)(\.devcontainer|\.vscode)/|(^|/)\.claude/settings(\.local)?\.json$|(^|/)\.mcp\.json$|(^|/)\.gitmodules$'
 # Host-trusted files replaced in each clone by /app's copy
 trusted_files=".claude/settings.json .claude/settings.local.json .mcp.json"
+# uv toolchain: a clone's venvs go to ${UV_VENVS_ROOT}-worktrees/<name> on the virtualenvs volume, next
+# to /app's and uv's cache, so uv hardlinks packages instead of copying them. One venv per checkout:
+# projects are installed editable, a shared venv would run the other checkout's code.
+link_venvs="${AGENT_WORKTREE_LINK_VENVS:-/opt/devcontainer/toolchains/uv/post-start.sh}"
 
 die() {
     echo "agent-worktree: $*" >&2
@@ -106,7 +111,7 @@ state() {
 }
 
 create_container() {
-    local name="$1" dir base sha f
+    local name="$1" dir base sha f venvs
     need_on
     dir="$base_dir/$name"
     [ ! -e "$dir" ] || die "$dir exists already (agent-worktree remove $name)"
@@ -133,7 +138,23 @@ create_container() {
         fi
     done
     copy_worktreeinclude "$app" "$dir"
+    if venvs="$(clone_venvs "$name")" && [ -f "$link_venvs" ]; then
+        printf '%s\n' "${UV_PROJECT_ENVIRONMENT:-.venv.ct}" >> "$dir/.git/info/exclude" # links at any depth
+        bash "$link_venvs" "$dir" "$venvs" >&2 || echo "agent-worktree: WARNING could not link the venvs of $dir" >&2
+    fi
     printf '%s\n' "$dir"
+}
+
+# clone_venvs <name>: the directory for the clone's venvs; fails without the uv toolchain
+clone_venvs() {
+    [ -n "${UV_VENVS_ROOT:-}" ] && printf '%s\n' "${UV_VENVS_ROOT%/}-worktrees/$1"
+}
+
+# drop_clone <clone>: delete it and its venvs
+drop_clone() {
+    local venvs
+    rm -rf "$1" || return 1
+    if venvs="$(clone_venvs "${1##*/}")"; then rm -rf "$venvs"; fi
 }
 
 create_host() {
@@ -163,7 +184,7 @@ remove_container() {
         die "kept $p ($branch): $ahead unpushed commit(s), uncommitted changes: $([ "$dirty" = 1 ] && echo yes || echo no).
 Push with 'agent-worktree push $p', or discard with 'agent-worktree remove --force $p'."
     fi
-    rm -rf "$p"
+    drop_clone "$p"
     echo "agent-worktree: removed $p" >&2
 }
 
@@ -252,7 +273,7 @@ prune() {
         fi
     fi
     printf '%s\n' "$cands" | while IFS= read -r d; do
-        rm -rf "$d" && echo "agent-worktree: removed $d"
+        drop_clone "$d" && echo "agent-worktree: removed $d"
     done
 }
 

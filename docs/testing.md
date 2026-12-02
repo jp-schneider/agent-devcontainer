@@ -37,13 +37,14 @@ BASH_UNDER_TEST=/bin/bash tests/run.sh   # scripts under test with another bash 
 | `protect-paths.bats` | read-only binds (main worktree, linked worktree, submodules, submodule workspace with generated pointer/config, `commondir` placeholder and planted-`commondir` aborts, `DEVCONTAINER_GIT_SUBMODULES_WRITABLE`, allowlisted repos and pointers), planted-repo aborts, secret masks (defaults, project file, `!` exceptions), awkward paths, `DEVCONTAINER_EDITABLE_BY_AGENT` |
 | `initialize.bats` | full `initialize.sh` on a repo copy with a fake `docker`: generated files, apt lists, `DEVCONTAINER_*` from `.env`, toolchain vs. `base`, the `latex` variant, several toolchains (order, missing-overlay warning, unknown toolchain), compose order |
 | `resolve-config.bats` | compose file list per variant, failure handling |
-| `host-override.bats` | WSL detection (hooks `PROC_VERSION`, `WSL_LIB_DIR`) |
+| `host-override.bats` | WSL detection (hooks `PROC_VERSION`, `WSL_LIB_DIR`); agent-worktrees volume and `AGENT_WORKTREES_DIR` only with `DEVCONTAINER_AGENT_WORKTREES=1` (hook `ENV_FILE`) |
+| `agent-worktree.bats` | `shared/bin/agent-worktree` in container mode (clones in a temp dir, hooks `AGENT_WORKTREE_*`): create (base, names, trusted files from `/app`, identity, `.worktreeinclude`, uv venv links), push and its guard, remove/prune/list/status (venvs removed too), feature off; host mode (git worktree next to the repo); hook input without jq |
 | `variants.bats` | invariants across variants: identical `remoteEnv` and security settings (credential relays off), `initializeCommand`, compose order, socket cleanup in `postStartCommand` and the compose `command`, `shared/post-attach.sh` in `postAttachCommand`, `shared/post-start.sh`, each toolchain's overlay listed |
 | `post-attach.bats` | `shared/post-attach.sh` in a fake `$HOME`: one warning per visible effect (VS Code helper, copied `~/.gitconfig`, Docker helper), none and no file when clean, file removed when the cause is gone; `credential` sections (plain, per-URL) removed from `~/.gitconfig` and the XDG config, other settings kept; the Dockerfile's `.bashrc` line prints the warning in interactive shells only, quietly and with status 0 otherwise |
 | `socket-cleanup.bats` | `shared/socket-cleanup.sh` on a fake `/tmp`: relay sockets and the credential helper deleted at depth 1 and in `user/<uid>/`, look-alikes kept, the loop catches later sockets |
 | `template-flow.bats` | "Use this template" → cleanup → customize → two updates (unrelated histories / tag); relative links in the kept docs resolve after cleanup |
 | `docs.bats` | relative links and anchors in all tracked Markdown resolve (`md-links.py`, GitHub heading slugs); the checker itself on a broken file link and anchor |
-| `toolchains.bats` | `shared/post-start.sh` dispatch (order, failures); node `init-host.sh`: package dir discovery, generated overlay, mount points, host dirs, skipped paths |
+| `toolchains.bats` | `shared/post-start.sh` dispatch (order, failures); uv `post-start.sh`: venv links (slugs, skipped dirs, existing links, root/venvs-dir arguments), `UV_CACHE_DIR` on the venvs volume; node `init-host.sh`: package dir discovery, generated overlay, mount points, host dirs, skipped paths |
 | `latex.bats` | latex `post-start.sh` with fake curl/gpg/install-tl/tlmgr: signature by the pinned key (another key bundled with the installer is rejected), checksum, release year, interrupted install, offline, install-tl/tlmgr failures, lock, package names from both lists (only missing ones; non-names skipped); one test with real gpg (skipped without gpg); `init-host.sh`, `install.sh` PATH snippet, package lists |
 | `gitignore.bats` | `.gitignore`: `.venv` and the uv `.venv-<worktree>.ct` symlinks ignored at any depth; similar names not; LaTeX build files ignored, sources, `*.log` and `*.out` not |
 | `adopt.bats` | `--adopt` in a foreign repo: legacy move (content, mode), seeding, `.gitignore` union, remaining conflicts, warnings, then a regular update; refusals |
@@ -99,6 +100,11 @@ After changes to the Dockerfile, compose files or host scripts:
      `prune` behave; the clone survives a rebuild; the start prints the summary line;
      `ls -l /usr/local/bin/agent-worktree` is root-owned. On the host, `claude -w h` creates
      `../<repo>.worktrees/h` and the next container start doesn't abort.
+   - uv (python variants): `echo $UV_CACHE_DIR` is `/home/vscode/.virtualenvs/.uv-cache`; after
+     `uv sync` in a project, `stat -c %h` on a file in its venv's `site-packages` is > 1 (hardlinked);
+     after a rebuild a second `uv sync` downloads nothing. With agent worktrees on, a clone of a
+     project with `pyproject.toml` has `.venv-*.ct` pointing into
+     `~/.virtualenvs/<worktree>-devcontainer-worktrees/<name>/`, which `agent-worktree remove` deletes.
    - With `DEVCONTAINER_GIT_SUBMODULES_WRITABLE=1`: a commit inside a submodule works, nested too;
      `touch <submodule gitdir>/hooks/x` and `mkdir /app/.git/modules/new` fail.
    - Submodule workspace (open a submodule B of some repo A): `git status` and a commit work in

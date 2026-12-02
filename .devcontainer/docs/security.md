@@ -55,6 +55,17 @@ projects.
 host doesn't auto-open (and run git in) repos it finds in subfolders. Use "Git: Open Repository"
 for nested repos you want to see. The file is read-only inside the container.
 
+**Agent worktrees** (`DEVCONTAINER_AGENT_WORKTREES=1`, see
+[customizing.md](customizing.md#how-do-agents-work-in-parallel-worktrees)): the clones in
+`/worktrees` are fully writable by the agent, including their git config, hooks and `.claude/`
+settings. That's acceptable because the host never opens them. What reaches the host is the branch
+`worktree-<name>` in the workspace repo: ordinary commits, like the agent committing in `/app`.
+Such commits can change `.devcontainer/`, `.vscode/`, `.claude/settings*.json`, `.mcp.json` or
+`.gitmodules`. `agent-worktree push` refuses them, but that only guards against accidents; the agent
+can get around it. Before you check out or merge a `worktree-*` branch on the host, check that
+`git diff HEAD...worktree-<name> -- .devcontainer .vscode .claude .mcp.json .gitmodules` is empty or
+expected.
+
 Details: `shared/protect-paths.sh`.
 
 ## Known limitations

@@ -11,6 +11,10 @@ Problems with `update-from-template.sh`: see [updating.md](updating.md#problems)
 | `node post-start: WARNING …/node_modules has no volume` | A package directory added since the last build. Rebuild. |
 | `node post-start: WARNING …/node_modules is not writable` | Its volume was created before the image had the mount point. On the host, `docker volume rm` it (name in `.devcontainer/.generated/compose.node.yml`), then rebuild. |
 | A file looks empty in the container | It matches a mask pattern (`shared/mask-patterns.txt`). Add an `!` exception in `.devcontainer/mask-patterns.txt` if the agent should see it. |
+| `claude --worktree`: `agent worktrees are off in this container` | Set `DEVCONTAINER_AGENT_WORKTREES=1` in `.env` on the host, then rebuild. See [customizing.md](customizing.md#how-do-agents-work-in-parallel-worktrees). |
+| `claude --worktree`: `Error creating worktree: Failed to resolve base branch "HEAD": Claude Code could not confirm that this repository's .git entry belongs to the folder…` | The worktree hooks aren't registered, so Claude Code falls back to `git worktree add`, which can't work in the container. Add them on the host (step 2 in [customizing.md](customizing.md#how-do-agents-work-in-parallel-worktrees)). |
+| `agent-worktree: refusing to push: commits touch paths the host executes or trusts` | The listed paths are host-trusted. Make that change yourself on the host, and have the agent drop it from the branch. |
+| `agent-worktree: kept /worktrees/<name> …` | The clone has unpushed commits or uncommitted changes. Push them (`agent-worktree push <path>`) or discard them (`agent-worktree remove --force <name>`). |
 | What config is actually used? | `.devcontainer/.generated/compose.resolved.yml` (written at each start). |
 
 ## The agent says a file is read-only. How do I change it?

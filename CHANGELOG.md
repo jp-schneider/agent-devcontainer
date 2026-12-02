@@ -21,12 +21,18 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   (branch into `/app`; refuses commits touching host-trusted paths, an accident guard), `list`,
   `remove` (keeps unpushed or uncommitted work unless `--force`), `prune` and a summary line at every
   start. Clones get `/app`'s `.claude/settings*.json` and `.mcp.json` and commit with the host's git
-  identity (`.devcontainer/.generated/git-identity.gitconfig`, written by `initialize.sh`).
+  identity (`.devcontainer/.generated/git-identity.gitconfig`, written by `initialize.sh`). With the
+  uv toolchain, each clone gets its own venvs on the virtualenvs volume, removed with the clone.
   Rebuild needed.
 
 ### Changed
 - **Claude Code worktrees on the host** (with the new hooks) go to `<repo>.worktrees/<name>` next to
   the repo instead of `.claude/worktrees/` inside it, which aborted the next container start.
+- **uv: the cache is on the virtualenvs volume** (`UV_CACHE_DIR=~/.virtualenvs/.uv-cache`), per
+  project. It survives rebuilds, and uv hardlinks packages into the venvs instead of copying them
+  (measured: torch CPU, 800 MB → about 6 MB per extra venv, 2.0 s → 0.4 s). Opt out with
+  `UV_LINK_MODE=copy` in `container.env`. The old cache in the container is dropped; the first
+  sync after the rebuild downloads again. Rebuild needed.
 
 ## [0.1.7] - 2026-11-05
 

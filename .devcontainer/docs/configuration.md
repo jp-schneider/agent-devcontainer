@@ -147,6 +147,14 @@ For conda, use Miniforge (conda-forge), not the Anaconda `defaults` channel, whi
   `<project>/.venv-<worktree>.ct` into it for every `pyproject.toml` under `/app`, and
   `UV_PROJECT_ENVIRONMENT` points uv at that link. `.gitignore` ignores these links and a plain
   `.venv`; the patterns have no trailing slash, because git treats a symlink as a file.
+- **uv cache:** `UV_CACHE_DIR` is on the same volume (`~/.virtualenvs/.uv-cache`). It survives
+  rebuilds, and uv hardlinks packages from it into the venvs instead of copying them (hardlinks
+  can't cross mounts). An extra venv with the same packages then costs almost no disk. Trade-off:
+  patching an installed package in place changes it in every venv that shares it. To undo,
+  run `uv cache clean <pkg>` and `uv sync --reinstall-package <pkg>`. Opt out with `UV_LINK_MODE=copy` in
+  `container.env`. Shrink the cache with `uv cache prune`.
+- **Agent worktrees:** each clone gets its own venvs in `~/.virtualenvs/<worktree>-devcontainer-worktrees/<name>/`
+  on the same volume. `agent-worktree remove`/`prune` delete them with the clone.
 - **uv's Python installs:** they're shared across all projects in the external volume
   `claude-code-uv-python-versions`, which `init-host.sh` creates.
 
