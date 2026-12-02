@@ -62,5 +62,6 @@
       "Edit(**/terraform.tfstate)",
       "Edit(**/terraform.tfstate.backup)"
     ]
-  }
+  },
+  "includeCoAuthoredBy": false
 }
