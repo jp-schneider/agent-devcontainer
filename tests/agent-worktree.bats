@@ -281,6 +281,37 @@ commit_in() {
     [ ! -e "$WT/no-jq" ]
 }
 
+@test "uv: a clone's venvs link to \${UV_VENVS_ROOT}-worktrees/<name>; remove and prune delete them" {
+    commit_in "$APP" pyproject.toml '[project]'
+    commit_in "$APP" libs/a/pyproject.toml '[project]'
+    export UV_VENVS_ROOT="$WORK/venvs/ws" UV_PROJECT_ENVIRONMENT=.venv-t.ct
+    export AGENT_WORKTREE_LINK_VENVS="$SHARED/toolchains/uv/post-start.sh"
+    hook create '{"name": "a"}'
+    [ "$status" -eq 0 ]
+    [ "${lines[${#lines[@]}-1]}" = "$WT/a" ]
+    [ "$(readlink "$WT/a/.venv-t.ct")" = "$WORK/venvs/ws-worktrees/a/root" ]
+    [ "$(readlink "$WT/a/libs/a/.venv-t.ct")" = "$WORK/venvs/ws-worktrees/a/libs_a" ]
+    [ -z "$(git -C "$WT/a" status --porcelain)" ]
+    aw remove a
+    [ "$status" -eq 0 ]
+    [ ! -e "$WT/a" ] && [ ! -e "$WORK/venvs/ws-worktrees/a" ]
+    aw create b
+    [ -d "$WORK/venvs/ws-worktrees/b/root" ]
+    aw prune --yes
+    [ "$status" -eq 0 ]
+    [ ! -e "$WT/b" ] && [ ! -e "$WORK/venvs/ws-worktrees/b" ]
+}
+
+@test "uv off (no UV_VENVS_ROOT): no venv links, nothing outside the worktrees dir" {
+    commit_in "$APP" pyproject.toml '[project]'
+    unset UV_VENVS_ROOT
+    export AGENT_WORKTREE_LINK_VENVS="$SHARED/toolchains/uv/post-start.sh"
+    aw create a
+    [ "$status" -eq 0 ]
+    [ -z "$(find "$WT/a" -name '.venv*' -print)" ]
+    [ ! -e "$WORK/venvs" ]
+}
+
 @test "usage: unknown command prints the usage and exits 2" {
     aw bogus
     [ "$status" -eq 2 ]
