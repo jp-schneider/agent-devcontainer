@@ -183,6 +183,65 @@ protect() {
     has_mount "ro $WS/gd/ext/config -> /app/gd/ext/config"
 }
 
+@test "allowlist: lenient spellings, comments, CRLF and blank lines; no warnings" {
+    for r in a b c d e/f g 'x#y'; do git init -q "$WS/$r"; done
+    printf '%s\r\n' \
+        '# vendored repos' \
+        '' \
+        './a/' \
+        'b/.git' \
+        '  c   # trailing comment' \
+        'd/.git/' \
+        'e/f' \
+        "	./g//" \
+        'x#y' > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    not_grep -F WARNING <<< "$output"
+    for r in a b c d e/f g 'x#y'; do
+        has_mount "ro $WS/$r/.git/hooks -> /app/$r/.git/hooks"
+    done
+}
+
+@test "allowlist: last line without newline is read" {
+    git init -q "$WS/planted"
+    printf 'planted' > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+}
+
+@test "allowlist: absolute path, '..' and the workspace itself ignored with warnings; repo still aborts" {
+    git init -q "$WS/planted"
+    printf '%s\n' "$WS/planted" 'sub/../planted' '.git' > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -ne 0 ]
+    output_has "line 1 ('$WS/planted') is an absolute path, ignored"
+    output_has "line 2 ('sub/../planted') contains '..', ignored"
+    output_has "line 3 ('.git') names the workspace itself, ignored"
+    output_has "ABORT, nested git repositories"
+    [ ! -e "$WS/$OUT" ]
+}
+
+@test "allowlist: an entry matching no repo warns, the start continues" {
+    printf '%s\n' 'libs/nothere' > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "'libs/nothere' matches no nested repository (expected libs/nothere/.git), ignored"
+}
+
+@test "allowlist: a listed repo doesn't allow an unlisted one; abort names the exact line to add" {
+    git init -q "$WS/listed"
+    git init -q "$WS/deep/dir/unlisted"
+    echo "listed" > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -ne 0 ]
+    output_has "  deep/dir/unlisted/.git"
+    output_has "adding these lines to .devcontainer/allowed-nested-git.txt:
+  deep/dir/unlisted
+Each line is the repository's directory relative to the workspace root, not its .git."
+    not_grep -F "  listed/.git" <<< "$output"
+}
+
 # has_trusted <workspace> <dir>: the root's host-trusted paths are read-only in the nested tree <dir>
 has_trusted() {
     local p

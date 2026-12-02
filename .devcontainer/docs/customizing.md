@@ -323,9 +323,10 @@ who you are and how you like to work, so it stays out of the repo.
 - **The workspace itself as a submodule of another repo:** yes, open the submodule's folder. Only
   its own gitdir is mounted, not the superproject (see
   [security.md](security.md#protected-paths)).
-- **Other nested repositories:** the start aborts. If you need one, list its directory in
-  `.devcontainer/allowed-nested-git.txt` (one path per line); it is then protected like the main
-  repo.
+- **Other nested repositories:** the start aborts and prints the line to add. If you need one,
+  list its directory (relative to the workspace root, e.g. `libs/foo`, not `libs/foo/.git`) in
+  `.devcontainer/allowed-nested-git.txt`; it is then protected like the main repo. Format and
+  example: [security.md](security.md#protected-paths).
 - **Clones the agent makes** belong in `/tmp`.
 
 ### How do I use local models (LM Studio)?
