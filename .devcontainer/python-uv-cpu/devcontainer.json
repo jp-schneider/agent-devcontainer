@@ -28,7 +28,12 @@
     "REMOTE_CONTAINERS_DISPLAY_SOCK": null,
     "WAYLAND_DISPLAY": null
   },
-  "initializeCommand": ["bash", ".devcontainer/shared/initialize.sh", "python-uv-cpu", "uv"],
+  "initializeCommand": [
+    "bash",
+    ".devcontainer/shared/initialize.sh",
+    "python-uv-cpu",
+    "uv"
+  ],
   // postStartCommand: each toolchain's post-start.sh via shared/post-start.sh (uv: link each
   // project's venv into the persisted virtualenvs volume; re-run every start so newly added
   // projects get picked up), then clean up sockets created before VS Code attaches
@@ -51,15 +56,40 @@
         // masked here (empty, read-only; see shared/mask-patterns.txt). Cosmetic; globs approximate
         // the regexes and cannot exclude container.env from *.env, so *.env is not listed.
         "files.exclude": {
-          "**/.git": true, "**/.svn": true, "**/.hg": true, "**/CVS": true, "**/.DS_Store": true, "**/Thumbs.db": true,
-          "**/.env": true, "**/.env.*": true,
-          "**/*.pem": true, "**/*.key": true, "**/*.p12": true, "**/*.pfx": true, "**/*.jks": true, "**/*.keystore": true, "**/*.kdbx": true,
-          "**/id_rsa": true, "**/id_dsa": true, "**/id_ecdsa": true, "**/id_ed25519": true,
-          "**/.netrc": true, "**/.npmrc": true, "**/.pypirc": true, "**/.git-credentials": true, "**/.htpasswd": true,
-          "**/.aws/credentials": true, "**/.aws/config": true, "**/.docker/config.json": true,
-          "**/credentials": true, "**/credentials.{json,yaml,yml,toml,ini,txt,cfg,conf}": true,
-          "**/secret{,s}": true, "**/secret{,s}.{json,yaml,yml,toml,ini,txt,cfg,conf}": true,
-          "**/*.tfvars": true, "**/terraform.tfstate{,.backup}": true
+          "**/.git": true,
+          "**/.svn": true,
+          "**/.hg": true,
+          "**/CVS": true,
+          "**/.DS_Store": true,
+          "**/Thumbs.db": true,
+          "**/.env": true,
+          "**/.env.*": true,
+          "**/.example.env": false,
+          "**/*.pem": true,
+          "**/*.key": true,
+          "**/*.p12": true,
+          "**/*.pfx": true,
+          "**/*.jks": true,
+          "**/*.keystore": true,
+          "**/*.kdbx": true,
+          "**/id_rsa": true,
+          "**/id_dsa": true,
+          "**/id_ecdsa": true,
+          "**/id_ed25519": true,
+          "**/.netrc": true,
+          "**/.npmrc": true,
+          "**/.pypirc": true,
+          "**/.git-credentials": true,
+          "**/.htpasswd": true,
+          "**/.aws/credentials": true,
+          "**/.aws/config": true,
+          "**/.docker/config.json": true,
+          "**/credentials": true,
+          "**/credentials.{json,yaml,yml,toml,ini,txt,cfg,conf}": true,
+          "**/secret{,s}": true,
+          "**/secret{,s}.{json,yaml,yml,toml,ini,txt,cfg,conf}": true,
+          "**/*.tfvars": true,
+          "**/terraform.tfstate{,.backup}": true
         },
         "terminal.integrated.defaultProfile.linux": "bash",
         "terminal.integrated.automationProfile.linux": {
