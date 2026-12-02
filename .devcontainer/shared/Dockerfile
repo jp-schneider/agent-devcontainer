@@ -96,6 +96,8 @@ RUN set -eux; \
 
 RUN mkdir -p /app \
     && chown -R $USER_UID:$USER_GID /app
+# Mount point of the agent-worktrees volume (host-override.sh, opt-in); a fresh volume takes its owner
+RUN mkdir -p /worktrees && chown $USER_UID:$USER_GID /worktrees
 
 USER $USERNAME
 
@@ -134,6 +136,9 @@ RUN for t in $TOOLCHAINS; do \
 
 # claude-local: Claude Code against a local LM Studio server (opt-in overlays compose.lmstudio-*.yml)
 COPY --chmod=755 shared/bin/claude-local /usr/local/bin/claude-local
+# agent-worktree: Claude Code's worktree hooks (opt-in, DEVCONTAINER_AGENT_WORKTREES). Root-owned in the
+# image, so the hook command (which prefers this path) can't be swapped by the agent.
+COPY --chmod=755 shared/bin/agent-worktree /usr/local/bin/agent-worktree
 
 # Mount points of named volumes under /app (.generated/mountpoints.txt, written by initialize.sh and the
 # toolchains' init-host.sh, e.g. node_modules). A fresh named volume takes the ownership of the image

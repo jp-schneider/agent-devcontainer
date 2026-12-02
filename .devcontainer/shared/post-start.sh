@@ -11,4 +11,8 @@ for t in ${DEVCONTAINER_TOOLCHAINS:-}; do
     [ -f "$hook" ] || continue
     bash "$hook" || echo "post-start: WARNING $t/post-start.sh failed (exit $?)" >&2
 done
+# Agent worktrees (opt-in): one line about existing clones and what can be pruned
+if [ -n "${AGENT_WORKTREES_DIR:-}" ] && [ -x /usr/local/bin/agent-worktree ]; then
+    /usr/local/bin/agent-worktree status || true
+fi
 exit 0

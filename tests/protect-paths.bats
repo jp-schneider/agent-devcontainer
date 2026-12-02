@@ -34,6 +34,20 @@ protect() {
     if [ -f "$OUT" ]; then MOUNTS="$(yaml_mounts "$OUT")"; fi
 }
 
+# non_pin_rw <workspace>: the writable binds in $MOUNTS other than pins (a workspace directory bound
+# onto itself, which makes it a mount point that can't be renamed)
+non_pin_rw() {
+    local line src tgt
+    while IFS= read -r line; do
+        case "$line" in rw\ *) ;; *) continue ;; esac
+        src="${line#rw }"
+        src="${src% -> *}"
+        tgt="${line##* -> }"
+        case "$tgt" in /app/*) [ "$src" = "$1${tgt#/app}" ] && continue ;; esac
+        printf '%s\n' "$line"
+    done <<< "$MOUNTS"
+}
+
 # --- A: main worktree
 
 @test "main worktree: succeeds and creates placeholders" {
@@ -55,14 +69,14 @@ protect() {
     has_mount "ro $WS/.mcp.json -> /app/.mcp.json"
 }
 
-@test "main worktree: git hooks/config/modules/worktrees/commondir read-only at both container paths, nothing rw" {
+@test "main worktree: git hooks/config/modules/worktrees/commondir read-only at both container paths, nothing rw but pins" {
     protect "$WS"
     for t in "$G" /app/.git; do
         for x in hooks config modules worktrees commondir; do
             has_mount "ro $G/$x -> $t/$x"
         done
     done
-    not_grep '^rw' <<< "$MOUNTS"
+    [ -z "$(non_pin_rw "$WS")" ]
     [ "$(cat "$G/commondir")" = . ]
 }
 
@@ -183,6 +197,65 @@ protect() {
     has_mount "ro $WS/gd/ext/config -> /app/gd/ext/config"
 }
 
+@test "allowlist: lenient spellings, comments, CRLF and blank lines; no warnings" {
+    for r in a b c d e/f g 'x#y'; do git init -q "$WS/$r"; done
+    printf '%s\r\n' \
+        '# vendored repos' \
+        '' \
+        './a/' \
+        'b/.git' \
+        '  c   # trailing comment' \
+        'd/.git/' \
+        'e/f' \
+        "	./g//" \
+        'x#y' > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    not_grep -F WARNING <<< "$output"
+    for r in a b c d e/f g 'x#y'; do
+        has_mount "ro $WS/$r/.git/hooks -> /app/$r/.git/hooks"
+    done
+}
+
+@test "allowlist: last line without newline is read" {
+    git init -q "$WS/planted"
+    printf 'planted' > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+}
+
+@test "allowlist: absolute path, '..' and the workspace itself ignored with warnings; repo still aborts" {
+    git init -q "$WS/planted"
+    printf '%s\n' "$WS/planted" 'sub/../planted' '.git' > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -ne 0 ]
+    output_has "line 1 ('$WS/planted') is an absolute path, ignored"
+    output_has "line 2 ('sub/../planted') contains '..', ignored"
+    output_has "line 3 ('.git') names the workspace itself, ignored"
+    output_has "ABORT, nested git repositories"
+    [ ! -e "$WS/$OUT" ]
+}
+
+@test "allowlist: an entry matching no repo warns, the start continues" {
+    printf '%s\n' 'libs/nothere' > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "'libs/nothere' matches no nested repository (expected libs/nothere/.git), ignored"
+}
+
+@test "allowlist: a listed repo doesn't allow an unlisted one; abort names the exact line to add" {
+    git init -q "$WS/listed"
+    git init -q "$WS/deep/dir/unlisted"
+    echo "listed" > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -ne 0 ]
+    output_has "  deep/dir/unlisted/.git"
+    output_has "adding these lines to .devcontainer/allowed-nested-git.txt:
+  deep/dir/unlisted
+Each line is the repository's directory relative to the workspace root, not its .git."
+    not_grep -F "  listed/.git" <<< "$output"
+}
+
 # has_trusted <workspace> <dir>: the root's host-trusted paths are read-only in the nested tree <dir>
 has_trusted() {
     local p
@@ -200,7 +273,8 @@ has_trusted() {
     cmp -s "$WS/sub/.claude/settings.json" "$SHARED/claude-settings.default.json"
     [ "$(cat "$WS/sub/.claude/settings.local.json")" = "{}" ]
     grep -q mcpServers "$WS/sub/.mcp.json"
-    [ "$(grep -c -- '-> /app/sub/\.claude' <<< "$MOUNTS")" -eq 2 ]
+    [ "$(grep -c -- '-> /app/sub/\.claude' <<< "$MOUNTS")" -eq 3 ] # two files + the pin
+    has_mount "rw $WS/sub/.claude -> /app/sub/.claude"
 }
 
 @test "submodule: existing host-trusted files are kept" {
@@ -275,7 +349,7 @@ link_for() {
     has_mount "ro $M -> /opt/host-gitdir"
     not_grep -- '-> /app/.git/' <<< "$MOUNTS"
     not_grep "$SUP/\.git/config\|-> $SUP/\.git ->" <<< "$MOUNTS"
-    not_grep '^rw' <<< "$MOUNTS"
+    [ -z "$(non_pin_rw "$B")" ]
     [ "$(cat "$L/1.git")" = "gitdir: $M" ]
     [ "$(git config -f "$L/1.config" include.path)" = /opt/host-gitdir/config ]
     [ "$(git config -f "$L/1.config" core.worktree)" = /app ]
@@ -404,7 +478,7 @@ no_duplicate_targets() {
         [ -z "$v" ] || echo "$v" >> "$WS/.env"
         protect "$WS"
         [ "$status" -eq 0 ]
-        not_grep '^rw' <<< "$MOUNTS"
+        [ -z "$(non_pin_rw "$WS")" ]
         not_grep -- "-> $G/modules/sub" <<< "$MOUNTS"
         [ ! -e "$G/modules/sub/commondir" ]
     done
@@ -424,7 +498,16 @@ no_duplicate_targets() {
         done
     done
     [ "$(cat "$S/commondir")" = . ]
-    [ "$(grep -c '^rw' <<< "$MOUNTS")" = 2 ]
+    # exactly: the gitdir at both paths, plus the pins (the /app one of the gitdir looks like a pin)
+    [ "$(grep '^rw' <<< "$MOUNTS" | LC_ALL=C sort)" = "$(LC_ALL=C sort << EOF
+rw $S -> $G/modules/sub
+rw $S -> /app/.git/modules/sub
+rw $G -> /app/.git
+rw $WS/.claude -> /app/.claude
+rw $WS/sub -> /app/sub
+rw $WS/sub/.claude -> /app/sub/.claude
+EOF
+)" ]
     no_duplicate_targets
 }
 
@@ -446,7 +529,7 @@ inner modules/inner
 inner/sub modules/inner/modules/sub
 EOF
     has_mount "ro $M/modules -> $M/modules"
-    [ "$(grep -c '^rw' <<< "$MOUNTS")" = 2 ]
+    [ "$(non_pin_rw "$B" | grep -c .)" = 2 ]
     no_duplicate_targets
 }
 
@@ -507,6 +590,56 @@ ro /b -> /x"
 }
 
 # --- Negative control
+
+# --- E: pins (directories above read-only mounts can't be renamed)
+
+@test "pins: /app/.git and /app/.claude are mount points; nothing else writable, no duplicates" {
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    has_mount "rw $G -> /app/.git"
+    has_mount "rw $WS/.claude -> /app/.claude"
+    has_mount "rw $WS/sub -> /app/sub"
+    has_mount "rw $WS/sub/.claude -> /app/sub/.claude"
+    [ -z "$(non_pin_rw "$WS")" ]
+    no_duplicate_targets
+}
+
+@test "pins: every directory between /app and a deep nested repo's read-only mounts" {
+    git init -q "$WS/x/y/planted"
+    echo "x/y/planted" > "$WS/.devcontainer/allowed-nested-git.txt"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    for d in x x/y x/y/planted x/y/planted/.git x/y/planted/.claude; do
+        has_mount "rw $WS/$d -> /app/$d"
+    done
+    no_duplicate_targets
+}
+
+@test "pins: none for masks, none over an existing mount, none for a linked worktree's /app/.git" {
+    mkdir -p "$WS/conf/deep"
+    echo "S=1" > "$WS/conf/deep/.env"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    has_mount "ro /dev/null -> /app/conf/deep/.env"
+    not_grep -- '-> /app/conf' <<< "$(grep '^rw' <<< "$MOUNTS")"
+    lacks_mount "rw $WS/.devcontainer -> /app/.devcontainer"
+    git -C "$WS" worktree add -q "$WORK/wt" -b wt
+    mkdir -p "$WORK/wt/.devcontainer"
+    protect "$WORK/wt"
+    [ "$status" -eq 0 ]
+    has_mount "ro $WORK/wt/.git -> /app/.git"
+    not_grep -- '-> /app/\.git$' <<< "$(grep '^rw' <<< "$MOUNTS")"
+    no_duplicate_targets
+}
+
+@test "negative control: non_pin_rw reports a writable bind that isn't a pin" {
+    MOUNTS="rw $WS/a -> /app/a
+rw $WS/src -> /app/other
+rw /elsewhere -> /app/b
+ro $WS/c -> /app/c"
+    [ "$(non_pin_rw "$WS")" = "rw $WS/src -> /app/other
+rw /elsewhere -> /app/b" ]
+}
 
 @test "negative control: has_mount fails for a mount that isn't there" {
     protect "$WS"

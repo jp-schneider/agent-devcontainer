@@ -1,0 +1,313 @@
+#!/usr/bin/env bash
+# agent-worktree: isolated checkouts for agents, wired into Claude Code's WorktreeCreate and
+# WorktreeRemove hooks (`claude --worktree`, subagents with `isolation: worktree`).
+#
+# In the container (DEVCONTAINER_AGENT_WORKTREES=1 in .env on the host): `git worktree add` can't
+# work there (.git/worktrees is read-only, a worktree pointer in /app aborts the next start), so each
+# "worktree" is a full clone of /app in the named volume at $AGENT_WORKTREES_DIR (/worktrees). The
+# volume is outside the workspace and never read by the host, and it survives container rebuilds.
+# Branch worktree-<name> from $AGENT_WORKTREE_BASE (default: HEAD of /app). Work goes back as a
+# branch in /app with `agent-worktree push`, which refuses commits touching paths the host executes
+# or trusts (an accident guard: the agent could bypass it, the real check is on the host).
+# The clone's .claude/settings*.json and .mcp.json are replaced by /app's (read-only, host-trusted),
+# so a base branch with changed settings doesn't bring its hooks into `claude --worktree` sessions.
+#
+# On the host (Claude Code run there): a git worktree next to the repo, <repo>.worktrees/<name>. Claude
+# Code's default, .claude/worktrees/ inside the repo, would abort the next container start.
+#
+# Runs on the host too, so bash 3.2 compatible. In the image it is /usr/local/bin/agent-worktree
+# (root-owned); the hook command prefers that copy over the workspace one.
+#
+# Usage: agent-worktree hook-create | hook-remove      Claude Code hooks (JSON on stdin)
+#        agent-worktree create <name>                  prints the checkout's path
+#        agent-worktree remove [--force] <name|path>   refuses uncommitted or unpushed work without --force
+#        agent-worktree push [<dir>]                   container: the clone's branch -> a branch in /app
+#        agent-worktree list | status | prune [--yes]  container: clones, their state, cleanup
+# Test hooks: AGENT_WORKTREE_APP (default /app), AGENT_WORKTREE_IN_CONTAINER (1/0, default: detected),
+# AGENT_WORKTREE_IDENTITY (default: <app>/.devcontainer/.generated/git-identity.gitconfig),
+# AGENT_WORKTREE_LINK_VENVS (default: the uv toolchain's post-start.sh in the image).
+set -uo pipefail
+
+app="${AGENT_WORKTREE_APP:-/app}"
+base_dir="${AGENT_WORKTREES_DIR:-}"
+identity="${AGENT_WORKTREE_IDENTITY:-$app/.devcontainer/.generated/git-identity.gitconfig}"
+# Paths the host executes or trusts (protect-paths.sh), at any depth; push refuses commits touching them
+protected_re='(^|/)(\.devcontainer|\.vscode)/|(^|/)\.claude/settings(\.local)?\.json$|(^|/)\.mcp\.json$|(^|/)\.gitmodules$'
+# Host-trusted files replaced in each clone by /app's copy
+trusted_files=".claude/settings.json .claude/settings.local.json .mcp.json"
+# uv toolchain: a clone's venvs go to ${UV_VENVS_ROOT}-worktrees/<name> on the virtualenvs volume, next
+# to /app's and uv's cache, so uv hardlinks packages instead of copying them. One venv per checkout:
+# projects are installed editable, a shared venv would run the other checkout's code.
+link_venvs="${AGENT_WORKTREE_LINK_VENVS:-/opt/devcontainer/toolchains/uv/post-start.sh}"
+
+die() {
+    echo "agent-worktree: $*" >&2
+    exit 1
+}
+
+in_container() {
+    case "${AGENT_WORKTREE_IN_CONTAINER:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    [ -f /.dockerenv ] || [ -f /run/.containerenv ]
+}
+
+need_on() {
+    [ -n "$base_dir" ] || die "agent worktrees are off in this container. Ask the user to set
+DEVCONTAINER_AGENT_WORKTREES=1 in .env on the host and to rebuild the container."
+    [ -d "$base_dir" ] && [ -w "$base_dir" ] || die "$base_dir is missing or not writable"
+}
+
+valid_name() {
+    case "$1" in "" | .* | *[!A-Za-z0-9._-]* | *..*) return 1 ;; esac
+}
+
+# json_string <field>: a string field of the hook JSON on stdin (jq if available)
+json_string() {
+    if command -v jq > /dev/null 2>&1; then
+        jq -r --arg f "$1" '.[$f] // empty'
+    else
+        sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" | head -n 1
+    fi
+}
+
+# copy_worktreeinclude <from> <to>: files listed in <from>/.worktreeinclude that are also gitignored
+# (what Claude Code does without a WorktreeCreate hook)
+copy_worktreeinclude() {
+    [ -f "$1/.worktreeinclude" ] || return 0
+    (
+        cd "$1" || exit 0
+        LC_ALL=C comm -12 \
+            <(git ls-files --others --ignored --exclude-standard | LC_ALL=C sort) \
+            <(git ls-files --others --ignored --exclude-from=.worktreeinclude | LC_ALL=C sort)
+    ) | while IFS= read -r f; do
+        mkdir -p "$2/$(dirname "$f")" && cp -p "$1/$f" "$2/$f"
+    done
+}
+
+# clone_path <name|path>: the clone directory, only directly under $base_dir
+clone_path() {
+    local p name
+    case "$1" in /*) p="$1" ;; *) p="$base_dir/$1" ;; esac
+    p="${p%/}"
+    name="${p##*/}"
+    [ "${p%/*}" = "$base_dir" ] && valid_name "$name" && [ -d "$p/.git" ] \
+        || die "not an agent worktree: $1 (expected a directory in $base_dir)"
+    printf '%s\n' "$p"
+}
+
+# state <clone>: "<unpushed commits> <dirty: 0|1> <branch>"; unpushed = not in any branch of /app
+state() {
+    local ahead dirty=0 branch
+    git -C "$1" fetch -q --prune origin 2> /dev/null || {
+        echo "? 1 ?"
+        return
+    }
+    ahead="$(git -C "$1" rev-list --count HEAD --not --remotes=origin 2> /dev/null || echo '?')"
+    [ -z "$(git -C "$1" status --porcelain 2> /dev/null)" ] || dirty=1
+    branch="$(git -C "$1" symbolic-ref --quiet --short HEAD 2> /dev/null || echo '(detached)')"
+    echo "$ahead $dirty $branch"
+}
+
+create_container() {
+    local name="$1" dir base sha f venvs
+    need_on
+    dir="$base_dir/$name"
+    [ ! -e "$dir" ] || die "$dir exists already (agent-worktree remove $name)"
+    base="${AGENT_WORKTREE_BASE:-HEAD}"
+    sha="$(git -C "$app" rev-parse --verify --quiet "$base^{commit}")" \
+        || die "base '$base' is not a commit in $app (AGENT_WORKTREE_BASE)"
+    if ! git clone -q --no-checkout "$app" "$dir" >&2 \
+        || ! git -C "$dir" checkout -q -b "worktree-$name" "$sha" >&2; then
+        rm -rf "$dir"
+        die "could not create $dir"
+    fi
+    git -C "$dir" config agentworktree.base "$sha"
+    [ -s "$identity" ] && git -C "$dir" config include.path "$identity"
+    for f in $trusted_files; do
+        if git -C "$dir" ls-files --error-unmatch -- "$f" > /dev/null 2>&1; then
+            git -C "$dir" update-index --skip-worktree -- "$f"
+        else
+            echo "/$f" >> "$dir/.git/info/exclude"
+        fi
+        rm -f "$dir/$f"
+        if [ -f "$app/$f" ]; then
+            mkdir -p "$(dirname "$dir/$f")"
+            cp "$app/$f" "$dir/$f"
+        fi
+    done
+    copy_worktreeinclude "$app" "$dir"
+    if venvs="$(clone_venvs "$name")" && [ -f "$link_venvs" ]; then
+        printf '%s\n' "${UV_PROJECT_ENVIRONMENT:-.venv.ct}" >> "$dir/.git/info/exclude" # links at any depth
+        bash "$link_venvs" "$dir" "$venvs" >&2 || echo "agent-worktree: WARNING could not link the venvs of $dir" >&2
+    fi
+    printf '%s\n' "$dir"
+}
+
+# clone_venvs <name>: the directory for the clone's venvs; fails without the uv toolchain
+clone_venvs() {
+    [ -n "${UV_VENVS_ROOT:-}" ] && printf '%s\n' "${UV_VENVS_ROOT%/}-worktrees/$1"
+}
+
+# drop_clone <clone>: delete it and its venvs
+drop_clone() {
+    local venvs
+    rm -rf "$1" || return 1
+    if venvs="$(clone_venvs "${1##*/}")"; then rm -rf "$venvs"; fi
+}
+
+create_host() {
+    local name="$1" root dir
+    root="$(git -C "${CLAUDE_PROJECT_DIR:-$PWD}" rev-parse --show-toplevel 2> /dev/null)" \
+        || die "not in a git repository: ${CLAUDE_PROJECT_DIR:-$PWD}"
+    dir="$(dirname "$root")/$(basename "$root").worktrees/$name"
+    [ ! -e "$dir" ] || die "$dir exists already"
+    mkdir -p "$(dirname "$dir")"
+    git -C "$root" worktree add -q -b "worktree-$name" "$dir" "${AGENT_WORKTREE_BASE:-HEAD}" >&2 \
+        || die "git worktree add failed"
+    copy_worktreeinclude "$root" "$dir"
+    printf '%s\n' "$dir"
+}
+
+create() {
+    valid_name "$1" || die "invalid worktree name '$1' (letters, digits, '.', '_', '-'; no '..')"
+    if in_container; then create_container "$1"; else create_host "$1"; fi
+}
+
+remove_container() {
+    local force="$1" p ahead dirty branch
+    need_on
+    p="$(clone_path "$2")" || exit 1
+    read -r ahead dirty branch <<< "$(state "$p")"
+    if [ "$force" != 1 ] && { [ "$ahead" != 0 ] || [ "$dirty" != 0 ]; }; then
+        die "kept $p ($branch): $ahead unpushed commit(s), uncommitted changes: $([ "$dirty" = 1 ] && echo yes || echo no).
+Push with 'agent-worktree push $p', or discard with 'agent-worktree remove --force $p'."
+    fi
+    drop_clone "$p"
+    echo "agent-worktree: removed $p" >&2
+}
+
+remove_host() {
+    local common
+    common="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2> /dev/null)" \
+        || die "not a git worktree: $1"
+    git --git-dir="$common" worktree remove ${2:+--force} "$1" >&2 \
+        || die "git worktree remove failed (uncommitted changes? use --force)"
+}
+
+remove() {
+    local force=""
+    [ "${1:-}" = --force ] && force=1 && shift
+    [ -n "${1:-}" ] || die "usage: agent-worktree remove [--force] <name|path>"
+    if in_container; then remove_container "${force:-0}" "$1"; else remove_host "$1" "$force"; fi
+}
+
+push() {
+    local dir branch bad
+    in_container || die "push is for clones in the container; on the host, worktrees share the repository"
+    need_on
+    dir="$(git -C "${1:-.}" rev-parse --show-toplevel 2> /dev/null)" || die "not in a git checkout: ${1:-.}"
+    dir="$(clone_path "$dir")" || exit 1
+    branch="$(git -C "$dir" symbolic-ref --quiet --short HEAD)" || die "detached HEAD in $dir; check out a branch first"
+    git -C "$dir" fetch -q --prune origin || die "could not fetch from $app"
+    bad="$(git -C "$dir" log --format= --name-only HEAD --not --remotes=origin | LC_ALL=C sort -u | grep -E "$protected_re")"
+    if [ -n "$bad" ]; then
+        die "refusing to push: commits touch paths the host executes or trusts:
+$(printf '%s\n' "$bad" | sed 's/^/  /')
+Ask the user to make these changes on the host, then drop them from the branch."
+    fi
+    [ -z "$(git -C "$dir" status --porcelain)" ] || echo "agent-worktree: note: uncommitted changes in $dir are not pushed" >&2
+    git -C "$dir" push -q origin "HEAD:refs/heads/$branch" || die "push to $app failed (is $branch checked out there?)"
+    echo "agent-worktree: pushed $branch to $app"
+}
+
+# clones: the clone directories, one per line
+clones() {
+    local d
+    for d in "$base_dir"/*; do
+        [ -d "$d/.git" ] && printf '%s\n' "$d"
+    done
+}
+
+list() {
+    local d ahead dirty branch
+    in_container || die "list is for clones in the container; on the host use 'git worktree list'"
+    need_on
+    printf '%-28s %-36s %-9s %s\n' NAME BRANCH UNPUSHED CHANGES
+    clones | while IFS= read -r d; do
+        read -r ahead dirty branch <<< "$(state "$d")"
+        printf '%-28s %-36s %-9s %s\n' "${d##*/}" "$branch" "$ahead" "$([ "$dirty" = 1 ] && echo yes || echo no)"
+    done
+}
+
+# prunable: clones with neither uncommitted nor unpushed work
+prunable() {
+    local d ahead dirty branch
+    clones | while IFS= read -r d; do
+        read -r ahead dirty branch <<< "$(state "$d")"
+        [ "$ahead" = 0 ] && [ "$dirty" = 0 ] && printf '%s\n' "$d"
+    done
+}
+
+prune() {
+    local yes=0 cands answer d
+    [ "${1:-}" = --yes ] && yes=1
+    in_container || die "prune is for clones in the container; on the host use 'git worktree prune'"
+    need_on
+    cands="$(prunable)"
+    if [ -z "$cands" ]; then
+        echo "agent-worktree: nothing to prune (every clone has unpushed or uncommitted work, or there are none)"
+        return 0
+    fi
+    echo "Clones without unpushed or uncommitted work:"
+    printf '%s\n' "$cands" | sed 's/^/  /'
+    if [ "$yes" != 1 ]; then
+        if [ -t 0 ]; then
+            printf 'Remove them? [y/N] '
+            read -r answer
+            case "$answer" in y | Y | yes) ;; *) return 0 ;; esac
+        else
+            echo "Run 'agent-worktree prune --yes' to remove them."
+            return 0
+        fi
+    fi
+    printf '%s\n' "$cands" | while IFS= read -r d; do
+        drop_clone "$d" && echo "agent-worktree: removed $d"
+    done
+}
+
+# status: one notice line for the container start, nothing if there are no clones
+status() {
+    local n p
+    in_container && [ -n "$base_dir" ] && [ -d "$base_dir" ] || return 0
+    n="$(clones | grep -c .)"
+    [ "$n" -gt 0 ] || return 0
+    p="$(prunable | grep -c .)"
+    echo "agent-worktree: $n clone(s) in $base_dir, $p without unpushed or uncommitted work ('agent-worktree list', 'agent-worktree prune')"
+}
+
+cmd="${1:-}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+    hook-create)
+        name="$(json_string name)"
+        [ -n "$name" ] || die "WorktreeCreate: no 'name' in the hook input"
+        create "$name"
+        ;;
+    hook-remove)
+        path="$(json_string worktree_path)"
+        [ -n "$path" ] || die "WorktreeRemove: no 'worktree_path' in the hook input"
+        remove "$path"
+        ;;
+    create) create "${1:-}" ;;
+    remove) remove "$@" ;;
+    push) push "${1:-}" ;;
+    list) list ;;
+    prune) prune "${1:-}" ;;
+    status) status ;;
+    *)
+        sed -n '/^# Usage:/,/^# Test hooks:/p' "$0" | sed '$d; s/^# \{0,1\}//' >&2
+        exit 2
+        ;;
+esac

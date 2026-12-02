@@ -12,6 +12,9 @@ The agent can't modify files that the host later executes or trusts. These are m
 - `.claude/settings*.json`, `.mcp.json`
 - `.vscode/`
 
+The directories holding them (`.git/`, `.claude/`, submodules, allowlisted nested repos and the
+directories above those) can't be renamed or moved, so the protection can't be moved aside.
+
 Commits still work; `git config`, `push -u`, `submodule init`, `worktree add` and commits inside
 submodules don't (for the last, see the switch below). Placeholders for these paths are created on first start (`.vscode/`,
 `.claude/settings*.json`, `.mcp.json`). Commit them or leave them untracked.
@@ -23,14 +26,31 @@ If you add mask patterns, consider adding matching deny rules.
 
 **Nested git repositories:**
 - **Known ones are protected like the main repo:** submodules, and directories listed in
-  `.devcontainer/allowed-nested-git.txt` (one path per line, relative to the workspace root).
-  This includes their `.devcontainer/`, `.vscode/`, `.claude/settings*.json` and `.mcp.json`,
+  `.devcontainer/allowed-nested-git.txt` (format below). This includes their `.devcontainer/`, `.vscode/`, `.claude/settings*.json` and `.mcp.json`,
   since you may open them on the host on their own; the rest of their `.claude/` stays writable.
   Missing ones get the same placeholders, so the files show up as untracked in the nested repo
   (commit, ignore or leave them).
 - **Unknown ones abort the start,** because host git (and host VS Code, git-aware prompts) would
   run their hooks and config. Remove the repo, run `git submodule absorbgitdirs` for old-style
-  submodules, or add the directory to the allowlist on the host.
+  submodules, or add the directory to the allowlist on the host. The abort message lists the
+  exact lines to add.
+
+**`.devcontainer/allowed-nested-git.txt`** (yours, optional; edit it on the host, it is read-only in
+the container). One repository per line: its **directory relative to the workspace root**, not its
+`.git` and not an absolute path. For a repo at `<workspace>/libs/foo/.git`:
+
+```text
+# vendored SDK, cloned by setup.sh
+libs/foo
+tools/bar   # comments can also follow an entry
+```
+
+- Lenient spellings are accepted: `./libs/foo`, `libs/foo/`, `libs/foo/.git`, surrounding
+  whitespace, Windows line endings, blank lines. A `#` starts a comment at the start of a line or
+  after whitespace; inside a name (`a#b`) it is part of the name.
+- Entries are ignored, with a warning at the start, if they are absolute, contain `..`, name the
+  workspace itself, or match no nested repository (typo, or the repo was removed).
+- Changes apply at the next container start.
 
 **Workspace that is itself a submodule** (opened in `A/B`, B a submodule of A): only B's gitdir
 `A/.git/modules/B` is mounted, at its host path, not the rest of A. B's `.git` pointer and the
@@ -54,6 +74,17 @@ projects.
 `.vscode/settings.json` sets `"git.autoRepositoryDetection": false`, so a VS Code opened on the
 host doesn't auto-open (and run git in) repos it finds in subfolders. Use "Git: Open Repository"
 for nested repos you want to see. The file is read-only inside the container.
+
+**Agent worktrees** (`DEVCONTAINER_AGENT_WORKTREES=1`, see
+[customizing.md](customizing.md#how-do-agents-work-in-parallel-worktrees)): the clones in
+`/worktrees` are fully writable by the agent, including their git config, hooks and `.claude/`
+settings. That's acceptable because the host never opens them. What reaches the host is the branch
+`worktree-<name>` in the workspace repo: ordinary commits, like the agent committing in `/app`.
+Such commits can change `.devcontainer/`, `.vscode/`, `.claude/settings*.json`, `.mcp.json` or
+`.gitmodules`. `agent-worktree push` refuses them, but that only guards against accidents; the agent
+can get around it. Before you check out or merge a `worktree-*` branch on the host, check that
+`git diff HEAD...worktree-<name> -- .devcontainer .vscode .claude .mcp.json .gitmodules` is empty or
+expected.
 
 Details: `shared/protect-paths.sh`.
 
