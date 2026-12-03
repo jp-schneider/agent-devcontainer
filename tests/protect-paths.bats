@@ -773,6 +773,39 @@ plant_in_ro() {
     no_duplicate_targets
 }
 
+@test "__pycache__ opt-out: DEVCONTAINER_PYCACHE_MOUNTS=0 with the host prefix outside: no binds, no placeholders" {
+    mkdir -p "$WS/pkg/__pycache__" "$WS/lib"
+    touch "$WS/pkg/m.py" "$WS/lib/n.py"
+    echo "DEVCONTAINER_PYCACHE_MOUNTS=0" >> "$WS/.env"
+    protect "$WS" PYTHONPYCACHEPREFIX="$WORK/pycache"
+    [ "$status" -eq 0 ]
+    output_has "__pycache__ directories stay writable (DEVCONTAINER_PYCACHE_MOUNTS=0"
+    not_grep -e '__pycache__' <<< "$MOUNTS"
+    [ ! -e "$WS/lib/__pycache__" ]
+    not_grep -e '-> /app/pkg$' -e '-> /app/lib$' <<< "$MOUNTS" # nothing pinned for them
+}
+
+@test "__pycache__ opt-out: ignored with a warning while the host prefix is unset, relative or inside the workspace" {
+    touch "$WS/m.py"
+    echo "DEVCONTAINER_PYCACHE_MOUNTS=0" >> "$WS/.env"
+    for v in "" ".pyc-cache" "$WS/.cache/pycache"; do
+        protect "$WS" PYTHONPYCACHEPREFIX="$v"
+        [ "$status" -eq 0 ]
+        output_has "WARNING DEVCONTAINER_PYCACHE_MOUNTS=0 ignored"
+        has_mount "ro $WS/__pycache__ -> /app/__pycache__"
+    done
+}
+
+@test "__pycache__ opt-out: only the exact line counts; default with the prefix set is still read-only" {
+    touch "$WS/m.py"
+    for v in "" "DEVCONTAINER_PYCACHE_MOUNTS=1" "# DEVCONTAINER_PYCACHE_MOUNTS=0" "DEVCONTAINER_PYCACHE_MOUNTS=00"; do
+        [ -z "$v" ] || echo "$v" >> "$WS/.env"
+        protect "$WS" PYTHONPYCACHEPREFIX="$WORK/pycache"
+        has_mount "ro $WS/__pycache__ -> /app/__pycache__"
+        not_grep -e 'stay writable' <<< "$output"
+    done
+}
+
 @test "__pycache__: a name with spaces and quotes is bound and quoted" {
     mkdir -p "$WS/my dir's code"
     touch "$WS/my dir's code/m.py"

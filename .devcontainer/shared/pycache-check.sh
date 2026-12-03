@@ -11,12 +11,12 @@
 # VS Code passes to initializeCommand, which is the one host tools started from VS Code get.
 # Must stay bash 3.2 compatible (macOS system bash).
 # Test hook: PYCACHE_CHECK_PROC_VERSION replaces /proc/version (WSL detection).
+#
+# Usage: pycache-check.sh               the warning (above)
+#        pycache-check.sh --prefix-ok   silent; exit 0 iff PYTHONPYCACHEPREFIX is set, absolute and
+#                                       outside the workspace (protect-paths.sh honours
+#                                       DEVCONTAINER_PYCACHE_MOUNTS=0 only then)
 set -uo pipefail
-
-grep -qx 'DEVCONTAINER_PYCACHE_WARN=0' .env 2> /dev/null && exit 0
-first_py="$(find . \( -path ./.git -o -name node_modules \) -prune -o -name '*.py' -type f -print 2> /dev/null | head -n 1)"
-[ -n "$first_py" ] || exit 0
-first_py="${first_py#./}"
 
 ws="$(pwd -P)"
 prefix="${PYTHONPYCACHEPREFIX:-}"
@@ -34,7 +34,15 @@ else
         *) problem="PYTHONPYCACHEPREFIX ($prefix) is relative, so it lands in the workspace when Python runs there" ;;
     esac
 fi
+if [ "${1:-}" = --prefix-ok ]; then
+    [ -z "$problem" ]
+    exit
+fi
 [ -n "$problem" ] || exit 0
+grep -qx 'DEVCONTAINER_PYCACHE_WARN=0' .env 2> /dev/null && exit 0
+first_py="$(find . \( -path ./.git -o -name node_modules \) -prune -o -name '*.py' -type f -print 2> /dev/null | head -n 1)"
+[ -n "$first_py" ] || exit 0
+first_py="${first_py#./}"
 
 # The user's login shell (VS Code takes its environment from one at launch): $SHELL, else the user
 # database (Linux: getent; macOS: dscl), else unknown (~/.profile, read by most login shells)

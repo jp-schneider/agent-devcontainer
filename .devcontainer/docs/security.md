@@ -32,7 +32,9 @@ The agent can't modify files that the host later executes or trusts. These are m
   **Set `PYTHONPYCACHEPREFIX` on your host too**, outside the workspace (e.g.
   `$HOME/.cache/pycache`): host Python then ignores the workspace's caches entirely. Every start
   warns until it is set and prints the command for your shell; `DEVCONTAINER_PYCACHE_WARN=0` in
-  `.env` turns the warning off.
+  `.env` turns the warning off. Once it is set, `DEVCONTAINER_PYCACHE_MOUNTS=0` in `.env` drops the
+  read-only `__pycache__` directories and their cost; host Python processes that don't get the
+  variable (`sudo`, cron, `env -i`, Python < 3.8) are then unprotected, so the default keeps them.
 
 The directories holding them (`.git/`, `.claude/`, submodules, allowlisted nested repos and the
 directories above those) can't be renamed or moved, so the protection can't be moved aside.

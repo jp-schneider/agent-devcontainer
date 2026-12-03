@@ -380,6 +380,18 @@ done <<< "$nms"
 # host, PYTHONPYCACHEPREFIX is the real fix (pycache-check.sh warns). Here: every __pycache__ is
 # read-only, and every directory with a .py file gets an empty read-only one. Venvs (read-only
 # already) and node_modules aren't searched. A __pycache__ symlink only gets a warning.
+# Opt-out DEVCONTAINER_PYCACHE_MOUNTS=0 in .env (host-only): skips all of this, so Python
+# directories can be renamed and deleted in the container again; honoured only while this host's
+# PYTHONPYCACHEPREFIX is set, absolute and outside the workspace (pycache-check.sh --prefix-ok).
+pycache_mounts=1
+if grep -qx 'DEVCONTAINER_PYCACHE_MOUNTS=0' .env 2> /dev/null; then
+    if bash "$(dirname "$defaults_patterns")/pycache-check.sh" --prefix-ok; then
+        pycache_mounts=0
+        echo "protect-paths: __pycache__ directories stay writable (DEVCONTAINER_PYCACHE_MOUNTS=0; host PYTHONPYCACHEPREFIX=$PYTHONPYCACHEPREFIX)." >&2
+    else
+        echo "protect-paths: WARNING DEVCONTAINER_PYCACHE_MOUNTS=0 ignored: this host's PYTHONPYCACHEPREFIX isn't set outside the workspace, so __pycache__ directories stay read-only (see the pycache-check warning)." >&2
+    fi
+fi
 prune=(-name .git -o -name node_modules)
 while IFS= read -r v; do
     [ -n "$v" ] && prune+=(-o -path "./$v")
@@ -392,7 +404,7 @@ while IFS= read -r f; do
         */*) pycaches="${pycaches}${f%/*}/__pycache__"$'\n' ;;
         *) pycaches="${pycaches}__pycache__"$'\n' ;;
     esac
-done < <(find . \( "${prune[@]}" \) -prune -o -name __pycache__ \( -type d -o -type l \) -prune -print -o \
+done < <([ "$pycache_mounts" = 1 ] && find . \( "${prune[@]}" \) -prune -o -name __pycache__ \( -type d -o -type l \) -prune -print -o \
     -name '*.py' -type f -print 2> /dev/null)
 while IFS= read -r p; do
     [ -n "$p" ] || continue

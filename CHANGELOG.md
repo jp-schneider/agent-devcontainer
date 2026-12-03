@@ -35,7 +35,9 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   directories can't be renamed, moved or deleted inside the container; do that on the host.
   Every start now warns when `PYTHONPYCACHEPREFIX` isn't set on the host (or points into the
   workspace) and prints the command for your shell; set it, so host Python (3.8+) ignores the
-  workspace's caches (opt out of the warning with `DEVCONTAINER_PYCACHE_WARN=0` in `.env`). Not
+  workspace's caches (opt out of the warning with `DEVCONTAINER_PYCACHE_WARN=0` in `.env`). Once
+  it is set, `DEVCONTAINER_PYCACHE_MOUNTS=0` in `.env` drops the read-only `__pycache__`
+  directories and their cost (ignored, with a warning, while the host variable isn't set). Not
   covered: a `.pyc` placed directly next to the code; see `.devcontainer/docs/security.md`.
   `.gitignore` now ignores `__pycache__/`.
 

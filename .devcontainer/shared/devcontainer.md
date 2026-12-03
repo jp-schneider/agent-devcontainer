@@ -41,7 +41,8 @@ user to make the change on the host.
 - `__pycache__/` in every directory with Python code (empty, read-only; container Python keeps its
   caches in `~/.cache/pycache`). Those directories and the ones above them can't be renamed, moved
   or deleted here ("Device or resource busy"): for `git mv`, deleting a package or a
-  restructuring, ask the user to do it on the host. Don't write `.pyc` files into `/app`.
+  restructuring, ask the user to do it on the host (or to turn this off, see
+  `DEVCONTAINER_PYCACHE_MOUNTS` in the configuration docs). Don't write `.pyc` files into `/app`.
 - `.git/`, `.claude/`, submodules and allowlisted nested repos (and the directories above them)
   can't be renamed or moved: "Device or resource busy". Their contents stay writable as usual.
 - Don't create git repositories inside `/app` (`git init`, `git clone`): the next container start
