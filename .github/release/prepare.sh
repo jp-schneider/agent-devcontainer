@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Prepares a release: sets .devcontainer/VERSION, turns the CHANGELOG's [Unreleased] section into
-# [<version>] - <date> with a fresh empty [Unreleased] above it, commits both files as
+# [<version>] - <date> with a fresh empty [Unreleased] above it, renames "## Unreleased" in
+# .devcontainer/docs/upgrade-notes.md (if any) to "## <version> - <date>", commits these files as
 # "Release v<version>", and prints that section's body (the release notes) to stdout. Needs a clean
 # working tree (untracked files count), so the commit holds only the release. The maintainer opens
 # a pull request with it; merging it publishes the release (release.yml).
@@ -20,6 +21,7 @@ fi
 version="${1:-}"
 date="${2:-$(date -u +%Y-%m-%d)}"
 changelog=CHANGELOG.md
+upgrade_notes=.devcontainer/docs/upgrade-notes.md
 
 fail() {
     echo "prepare: $*" >&2
@@ -69,7 +71,23 @@ awk -v v="$version" -v d="$date" '
 ' "$changelog" > "$tmp"
 mv "$tmp" "$changelog"
 printf '%s\n' "$version" > .devcontainer/VERSION
-git commit -q -m "Release v$version" -- "$changelog" .devcontainer/VERSION \
-    || fail "$changelog and .devcontainer/VERSION are updated but the commit failed; commit them yourself"
+files="$changelog .devcontainer/VERSION"
+if [ -f "$upgrade_notes" ]; then
+    if grep -qx '## Unreleased' "$upgrade_notes"; then
+        # No fresh "## Unreleased": a release without usage changes has no section
+        tmp="$upgrade_notes.tmp.$$"
+        awk -v v="$version" -v d="$date" '$0 == "## Unreleased" { print "## " v " - " d; next } { print }' \
+            "$upgrade_notes" > "$tmp"
+        mv "$tmp" "$upgrade_notes"
+        files="$files $upgrade_notes"
+    elif printf '%s\n' "$notes" | grep -Eqx '### (Changed|Removed|Security)'; then
+        echo "prepare: WARNING the release has Changed/Removed/Security entries but $upgrade_notes has no" >&2
+        echo "  '## Unreleased' section. If anything changes how the template is used, add a '## $version - $date'
+  section and amend the release commit." >&2
+    fi
+fi
+# shellcheck disable=SC2086 # $files: fixed paths without spaces, split on purpose
+git commit -q -m "Release v$version" -- $files \
+    || fail "$files are updated but the commit failed; commit them yourself"
 
 printf '%s\n' "$notes"

@@ -9,6 +9,11 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 
 ## [Unreleased]
 
+**Updating from 0.1.8 or older:** this release changes how the workspace behaves in the container
+(read-only host venvs, `node_modules` and `__pycache__`; Python directories can't be renamed
+there) and adds a start warning. Your current update script doesn't show upgrade notes yet: read
+the `Unreleased` section of `.devcontainer/docs/upgrade-notes.md`, which arrives with the merge.
+
 ### Security
 - **Host venvs in the workspace were writable by the agent.** A venv created on the host inside
   the workspace (`.venv/`, `venv/`, `.tox/*`, …) could be changed from the container (`bin/activate`,
@@ -42,6 +47,14 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   `.gitignore` now ignores `__pycache__/`.
 
 ### Added
+- **Upgrade notes shown on update.** New `.devcontainer/docs/upgrade-notes.md`: per release, what
+  changes in use, how to get the old behaviour back (or that there is none) and the security
+  reason. `update-from-template.sh` prints the sections after your old version up to the new one
+  (plus `## Unreleased` from a branch), read as data from the merged template version with control
+  characters removed, and keeps them in `.devcontainer/.generated/upgrade-notes.md`.
+  `prepare.sh` dates the `## Unreleased` section and commits it with the release, and warns when
+  a release has Changed, Removed or Security entries but no notes. Updates run by an older script
+  print none: read the file after merging. See `.devcontainer/docs/updating.md#upgrade-notes`.
 - **`.env.example` and `container.env.example`:** every setting for `.env` (all `DEVCONTAINER_*`
   switches) and for `container.env`, with a description, the default and, where a switch lowers a
   protection, the security note. Reference only: every line is commented out and shows the

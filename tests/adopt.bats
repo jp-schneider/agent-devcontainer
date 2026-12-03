@@ -84,6 +84,12 @@ teardown_file() {
     [ "$(git -C "$FOR" rev-parse HEAD^2)" = "$(git -C "$TMPL" rev-parse v0.1.0)" ]
 }
 
+@test "adopt: no upgrade notes (first install, the template has its own)" {
+    git -C "$TMPL" cat-file -e v0.1.0:.devcontainer/docs/upgrade-notes.md
+    not_grep -i 'upgrade notes' "$WORK/adopt.log"
+    [ ! -e "$WORK/after-adopt/.devcontainer/.generated/upgrade-notes.md" ]
+}
+
 @test "adopt: previous devcontainer config moved to .devcontainer.legacy/ (content and mode kept)" {
     S="$WORK/after-adopt"
     cmp -s "$S/.devcontainer.legacy/devcontainer.json" "$WORK/before/.devcontainer/devcontainer.json"

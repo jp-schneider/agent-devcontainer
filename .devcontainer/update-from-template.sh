@@ -157,6 +157,43 @@ old_version="$(cat .devcontainer/VERSION 2> /dev/null || echo unknown)"
 new_version="$(git show "$target:.devcontainer/VERSION" 2> /dev/null || echo unknown)"
 echo "update-from-template: $old_version -> $new_version (ref $ref). Changes: https://github.com/jp-schneider/agent-devcontainer/releases"
 
+# Upgrade notes: the sections of the target's .devcontainer/docs/upgrade-notes.md for versions in
+# (old, new], plus "## Unreleased" when the target has one (a branch). Read as data only (nothing
+# from the target runs); control characters stripped so the terminal shows plain text. Printed at
+# the end and kept in .devcontainer/.generated/upgrade-notes.md. Not on --adopt (first install).
+notes_src=.devcontainer/docs/upgrade-notes.md
+notes_out=.devcontainer/.generated/upgrade-notes.md
+upgrade_notes=""
+if [ -z "$adopt" ] && git cat-file -e "$target:$notes_src" 2> /dev/null; then
+    if printf '%s\n' "$old_version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+        # Sections whose body is only blank lines are dropped; versions compare numerically;
+        # "## " lines inside ``` fences are text, not headings
+        upgrade_notes="$(git show "$target:$notes_src" | LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C awk -v old="$old_version" -v new="$new_version" '
+            function newer(a, b,   x, y, i) {
+                split(a, x, "."); split(b, y, ".")
+                for (i = 1; i <= 3; i++) {
+                    if (x[i] + 0 > y[i] + 0) return 1
+                    if (x[i] + 0 < y[i] + 0) return 0
+                }
+                return 0
+            }
+            function flush() { if (keep && body) printf "%s", buf; buf = ""; body = 0 }
+            /^```/ { fence = !fence }
+            /^## / && !fence {
+                flush()
+                v = substr($0, 4); sub(/[ \t].*/, "", v)
+                if (v == "Unreleased") keep = 1
+                else if (v ~ /^[0-9]+\.[0-9]+\.[0-9]+$/) keep = newer(v, old) && !newer(v, new)
+                else keep = 0
+            }
+            keep { buf = buf $0 "\n"; if ((fence || $0 !~ /^## /) && $0 ~ /[^ \t]/) body = 1 }
+            END { flush() }
+        ')" || upgrade_notes=""
+    else
+        upgrade_notes="(previous template version '$old_version' unknown: read $notes_src after the merge)"
+    fi
+fi
+
 # No common history on the first update ("Use this template" squashes it) and after a squash-merged
 # update. Then the template release named in .devcontainer/VERSION is the merge base, so only files
 # this repo changed since that release can conflict; without such a tag, unrelated histories.
@@ -311,6 +348,21 @@ if [ -n "$adopt" ]; then
         echo "update-from-template: tracked but now ignored (check for secrets; untrack with 'git rm --cached'):"
         echo "$now_ignored" | sed 's/^/  /'
     fi
+fi
+
+if [ -n "$upgrade_notes" ]; then
+    mkdir -p "$(dirname "$notes_out")"
+    { printf '<!-- update-from-template %s -> %s: excerpt of %s (relative links resolve there) -->\n\n' \
+        "$old_version" "$new_version" "$notes_src"; printf '%s\n' "$upgrade_notes"; } > "$notes_out"
+    echo
+    echo "update-from-template: UPGRADE NOTES $old_version -> $new_version (what changes for you, how to get the old"
+    echo "behaviour back, security; kept in $notes_out):"
+    echo
+    printf '%s\n' "$upgrade_notes"
+    echo
+elif [ -z "$adopt" ]; then
+    rm -f "$notes_out"
+    echo "update-from-template: no upgrade notes for $old_version -> $new_version"
 fi
 
 conflicts="$(git diff --name-only --diff-filter=U)"
