@@ -8,20 +8,40 @@
       "label": "bats: all suites",
       "type": "process",
       "command": "bash",
-      "args": ["${workspaceFolder}/tests/run.sh"],
-      "options": { "cwd": "${workspaceFolder}" },
-      "group": { "kind": "test", "isDefault": true },
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "args": [
+        "${workspaceFolder}/tests/run.sh"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
       "problemMatcher": []
     },
     {
       "label": "bats: current file",
       "type": "process",
       "command": "bash",
-      "args": ["${workspaceFolder}/tests/run.sh", "${file}"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "args": [
+        "${workspaceFolder}/tests/run.sh",
+        "${file}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "group": "test",
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
       "problemMatcher": []
     },
     {
@@ -29,20 +49,42 @@
       "label": "bats: selected test in current file",
       "type": "process",
       "command": "bash",
-      "args": ["${workspaceFolder}/tests/run.sh", "--filter", "${selectedText}", "${file}"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "args": [
+        "${workspaceFolder}/tests/run.sh",
+        "--filter",
+        "${selectedText}",
+        "${file}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "group": "test",
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
       "problemMatcher": []
     },
     {
       "label": "bats: all suites with bash 3.2 (macOS)",
       "type": "process",
       "command": "bash",
-      "args": ["${workspaceFolder}/tests/run.sh"],
-      "options": { "cwd": "${workspaceFolder}", "env": { "BASH_UNDER_TEST": "/bin/bash" } },
+      "args": [
+        "${workspaceFolder}/tests/run.sh"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "BASH_UNDER_TEST": "/bin/bash"
+        }
+      },
       "group": "test",
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
       "problemMatcher": []
     },
     {
@@ -50,17 +92,108 @@
       "label": "shellcheck (as CI)",
       "type": "shell",
       "command": "git ls-files -z '*.sh' '*.bash' '.devcontainer/shared/bin/*' | xargs -0 shellcheck --severity=warning --format=gcc",
-      "options": { "cwd": "${workspaceFolder}" },
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
       "group": "test",
-      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
       "problemMatcher": {
         "owner": "shellcheck",
-        "fileLocation": ["relative", "${workspaceFolder}"],
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
         "pattern": {
           "regexp": "^(.*):(\\d+):(\\d+):\\s+(warning|error|note):\\s+(.*)$",
-          "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
         }
       }
+    },
+    {
+      "label": "release: bump version…",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "${workspaceFolder}/.github/release/prepare.sh",
+        "--bump",
+        "${input:bump}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      // Maintainer: asks for the version, then runs prepare.sh (CONTRIBUTING.md#releases-maintainer).
+      // Commits "Release vX.Y.Z" on the current branch and prints the release notes.
+      "label": "release: prepare version…",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "${workspaceFolder}/.github/release/prepare.sh",
+        "${input:version}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
+    },
+    {
+      // Maintainer: prints the notes of an already dated section (what release.yml publishes). Changes nothing.
+      "label": "release: show notes for version…",
+      "type": "process",
+      "command": "bash",
+      "args": [
+        "${workspaceFolder}/.github/release/prepare.sh",
+        "--notes",
+        "${input:version}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      },
+      "problemMatcher": []
     }
-  ]
+  ],
+  "inputs": [
+    {
+      "id": "version",
+      "type": "promptString",
+      "description": "Release version X.Y.Z (no leading v)"
+    },
+    {
+      // Maintainer release (CONTRIBUTING.md#releases-maintainer)
+      "id": "bump",
+      "type": "pickString",
+      "description": "Which part of the version to bump (from .devcontainer/VERSION)",
+      "options": [
+        "patch",
+        "minor",
+        "major"
+      ],
+      "default": "patch"
+    }
+  ],
 }

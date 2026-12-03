@@ -108,7 +108,10 @@ release is then one pull request: it bumps the version, and merging it publishes
    its own, on a branch from `main`, with a clean working tree:
    ```bash
    bash .github/release/prepare.sh x.y.z   # commits "Release vx.y.z", prints the release notes
+   bash .github/release/prepare.sh --bump patch   # or minor / major: computes x.y.z from VERSION
    ```
+   In VS Code, **Run Task → release: bump version…** does the `--bump` form and asks for the kind
+   (`patch` is the default; choosing `major` prints a warning, since 1.0.0 promises stability).
    [prepare.sh](.github/release/prepare.sh) sets `.devcontainer/VERSION`, turns **[Unreleased]**
    into `## [x.y.z] - YYYY-MM-DD` under a new empty **[Unreleased]**, renames `## Unreleased` in
    the upgrade notes to `## x.y.z - YYYY-MM-DD` (no new empty one), and commits these files. It

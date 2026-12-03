@@ -47,6 +47,10 @@ the `Unreleased` section of `.devcontainer/docs/upgrade-notes.md`, which arrives
   `.gitignore` now ignores `__pycache__/`.
 
 ### Added
+- **Release bump without typing the version (template maintainer).** `prepare.sh --bump
+  major|minor|patch` computes the next version from `.devcontainer/VERSION` (one step up, the lower
+  parts reset to 0) and then does the same as `prepare.sh X.Y.Z`. `major` warns on stderr. The
+  VS Code task "release: bump version…" asks for the kind from a pick list.
 - **Upgrade notes shown on update.** New `.devcontainer/docs/upgrade-notes.md`: per release, what
   changes in use, how to get the old behaviour back (or that there is none) and the security
   reason. `update-from-template.sh` prints the sections after your old version up to the new one
