@@ -127,12 +127,14 @@ fake_cmd() {
 @test "--prefix-ok: silent; 0 only for an absolute prefix outside the workspace (opt-out and .py don't matter)" {
     rm "$WS/pkg/m.py"
     echo "DEVCONTAINER_PYCACHE_WARN=0" > "$WS/.env"
-    check PYTHONPYCACHEPREFIX="$WORK/home/.cache/pycache" --prefix-ok
-    [ "$status" -eq 0 ] && [ -z "$output" ]
+    cd "$WS" || return 1
+    run env PYTHONPYCACHEPREFIX="$WORK/home/.cache/pycache" "$BASH_UNDER_TEST" "$SHARED/pycache-check.sh" --prefix-ok
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
     for v in "" ".pyc" "$WS/x"; do
-        cd "$WS" || return 1
         run env PYTHONPYCACHEPREFIX="$v" "$BASH_UNDER_TEST" "$SHARED/pycache-check.sh" --prefix-ok
-        [ "$status" -eq 1 ] && [ -z "$output" ]
+        [ "$status" -eq 1 ] || { echo "PYTHONPYCACHEPREFIX='$v': status $status" >&2; return 1; }
+        [ -z "$output" ] || { echo "PYTHONPYCACHEPREFIX='$v': output $output" >&2; return 1; }
     done
 }
 

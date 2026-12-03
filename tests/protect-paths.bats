@@ -615,10 +615,12 @@ mkvenv() {
     protect "$WS"
     [ "$status" -eq 0 ]
     for d in .venv libs/a/.venv; do
-        [ -d "$WS/$d" ] && [ -z "$(ls -A "$WS/$d")" ]
+        [ -d "$WS/$d" ]
+        [ -z "$(ls -A "$WS/$d")" ]
         has_mount "ro $WS/$d -> /app/$d"
     done
-    [ ! -e "$WS/docs/.venv" ] && [ ! -e "$WS/libs/.venv" ]
+    [ ! -e "$WS/docs/.venv" ]
+    [ ! -e "$WS/libs/.venv" ]
     # parents of the nested one are pinned, so the agent can't move libs/a away and plant a new one
     has_mount "rw $WS/libs/a -> /app/libs/a"
     has_mount "rw $WS/libs -> /app/libs"
@@ -632,7 +634,8 @@ mkvenv() {
     touch "$WS/app/.venv/lib/python3.12/site-packages/pyproject.toml"
     protect "$WS"
     [ "$status" -eq 0 ]
-    [ ! -e "$WS/web/node_modules/p/.venv" ] && [ ! -e "$G/.venv" ]
+    [ ! -e "$WS/web/node_modules/p/.venv" ]
+    [ ! -e "$G/.venv" ]
     [ ! -e "$WS/app/.venv/lib/python3.12/site-packages/.venv" ]
     [ -f "$WS/app/.venv/pyvenv.cfg" ]
     has_mount "ro $WS/app/.venv -> /app/app/.venv"
@@ -678,9 +681,11 @@ mkvenv() {
     for m in node_modules tools/node_modules web/app/node_modules; do
         has_mount "ro $WS/$m -> /app/$m"
     done
-    [ -d "$WS/web/app/node_modules" ] && [ -z "$(ls -A "$WS/web/app/node_modules")" ]
+    [ -d "$WS/web/app/node_modules" ]
+    [ -z "$(ls -A "$WS/web/app/node_modules")" ]
     not_grep -e 'node_modules/a' <<< "$MOUNTS"
-    [ ! -e "$WS/docs/node_modules" ] && [ ! -e "$WS/node_modules/a/node_modules/node_modules" ]
+    [ ! -e "$WS/docs/node_modules" ]
+    [ ! -e "$WS/node_modules/a/node_modules/node_modules" ]
     has_mount "rw $WS/web/app -> /app/web/app" # pinned parents
     [ "$(grep -c 'create_host_path: false' "$OUT")" -ge 3 ]
     no_duplicate_targets
@@ -752,7 +757,8 @@ plant_in_ro() {
     for p in __pycache__ pkg/__pycache__ pkg/sub/__pycache__ old/__pycache__; do
         has_mount "ro $WS/$p -> /app/$p"
     done
-    [ -d "$WS/pkg/__pycache__" ] && [ -z "$(ls -A "$WS/pkg/__pycache__")" ]
+    [ -d "$WS/pkg/__pycache__" ]
+    [ -z "$(ls -A "$WS/pkg/__pycache__")" ]
     [ ! -e "$WS/docs/__pycache__" ]
     has_mount "rw $WS/pkg/sub -> /app/pkg/sub" # pinned parents
     [ "$(grep -c 'create_host_path: false' "$OUT")" -ge 4 ]
@@ -768,7 +774,8 @@ plant_in_ro() {
     [ "$status" -eq 0 ]
     output_has "WARNING lib/__pycache__ is a symlink and stays writable by the agent"
     not_grep -e 'site-packages' -e 'node_modules/x' -e 'hooks/__pycache__' -e 'lib/__pycache__' <<< "$MOUNTS"
-    [ ! -e "$WS/.venv/lib/python3.12/site-packages/p/__pycache__/x" ] && [ ! -e "$WS/web/node_modules/x/__pycache__" ]
+    [ ! -e "$WS/.venv/lib/python3.12/site-packages/p/__pycache__/x" ]
+    [ ! -e "$WS/web/node_modules/x/__pycache__" ]
     [ ! -e "$G/hooks/__pycache__" ]
     no_duplicate_targets
 }
