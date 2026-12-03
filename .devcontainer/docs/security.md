@@ -23,6 +23,16 @@ The agent can't modify files that the host later executes or trusts. These are m
   placeholder; run `npm install` on the host as usual. With the node toolchain, the container uses
   its own `node_modules` volumes and never sees the host's, so nothing changes there; only package
   directories the toolchain skips are read-only. A `node_modules` symlink stays writable (warning).
+- Python bytecode caches (`__pycache__/`): Python on the host loads a cached `.pyc` instead of the
+  `.py` when the cache matches the source's timestamp and size, so the agent could hide code there
+  that `git diff` doesn't show. Every `__pycache__` is read-only, and every directory with a `.py`
+  file gets an empty read-only one. Container Python keeps its caches outside the workspace
+  (`PYTHONPYCACHEPREFIX`). **Cost:** these directories, and the ones above them, can't be renamed,
+  moved or deleted inside the container ("Device or resource busy"); do that on the host.
+  **Set `PYTHONPYCACHEPREFIX` on your host too**, outside the workspace (e.g.
+  `$HOME/.cache/pycache`): host Python then ignores the workspace's caches entirely. Every start
+  warns until it is set and prints the command for your shell; `DEVCONTAINER_PYCACHE_WARN=0` in
+  `.env` turns the warning off.
 
 The directories holding them (`.git/`, `.claude/`, submodules, allowlisted nested repos and the
 directories above those) can't be renamed or moved, so the protection can't be moved aside.
@@ -138,7 +148,12 @@ Known gaps, roughly by importance:
      (`venv/`, `env/`, `tools/.venv/`) is writable until the next start and may already contain
      its code. Host tools may pick it up (VS Code's Python extension discovers venvs in the
      workspace). Use only venvs you created on the host. Likewise a `node_modules` in a package
-     directory the agent creates during a session.
+     directory the agent creates during a session, and a `__pycache__` in a directory with Python
+     code it creates (set `PYTHONPYCACHEPREFIX` on the host, see above).
+   - Python also imports a `.pyc` placed directly next to your code (`json.pyc` in a script's
+     directory shadows the standard library), with or without `PYTHONPYCACHEPREFIX`. It shows as
+     an untracked file in `git status` unless your `.gitignore` ignores `*.pyc`. Python before 3.8
+     ignores `PYTHONPYCACHEPREFIX`.
 7. **Your additions are outside the protections.**
    - **Extra mounts:** masking and the nested-repo check don't apply to them.
    - **Dev Container Features:** they run as root at build time and can enable `privileged`

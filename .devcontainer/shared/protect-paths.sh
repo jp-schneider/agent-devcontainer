@@ -374,6 +374,40 @@ while IFS= read -r m; do
     bind "$ws/$m" "/app/$m" true nocreate
 done <<< "$nms"
 
+# Bytecode caches: host Python loads <dir>/__pycache__/<module>.cpython-XY.pyc when its header
+# matches the source's mtime and size, so the agent could write one for an unchanged .py, invisible
+# in git diff. Container Python doesn't use them (PYTHONPYCACHEPREFIX in compose.core.yml); on the
+# host, PYTHONPYCACHEPREFIX is the real fix (pycache-check.sh warns). Here: every __pycache__ is
+# read-only, and every directory with a .py file gets an empty read-only one. Venvs (read-only
+# already) and node_modules aren't searched. A __pycache__ symlink only gets a warning.
+prune=(-name .git -o -name node_modules)
+while IFS= read -r v; do
+    [ -n "$v" ] && prune+=(-o -path "./$v")
+done <<< "$venvs"
+pycaches=""
+while IFS= read -r f; do
+    f="${f#./}"
+    case "$f" in
+        __pycache__ | */__pycache__) pycaches="${pycaches}${f}"$'\n' ;;
+        */*) pycaches="${pycaches}${f%/*}/__pycache__"$'\n' ;;
+        *) pycaches="${pycaches}__pycache__"$'\n' ;;
+    esac
+done < <(find . \( "${prune[@]}" \) -prune -o -name __pycache__ \( -type d -o -type l \) -prune -print -o \
+    -name '*.py' -type f -print 2> /dev/null)
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ -L "$p" ]; then
+        echo "protect-paths: WARNING $p is a symlink and stays writable by the agent (it could point it at its own bytecode); use a directory" >&2
+        continue
+    fi
+    if [ ! -e "$p" ] && ! mkdir "$p"; then
+        echo "protect-paths: ABORT, can't create the read-only placeholder $p" >&2
+        rm -f "$tmp"
+        exit 1
+    fi
+    bind "$ws/$p" "/app/$p" true nocreate
+done < <(printf '%s' "$pycaches" | LC_ALL=C sort -u)
+
 # Secrets and host-only files: /dev/null over every file matching mask-patterns.txt
 # (template defaults next to this script + optional project file; "!" lines allow)
 deny="$out.deny"

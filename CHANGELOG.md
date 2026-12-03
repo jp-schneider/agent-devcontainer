@@ -27,6 +27,17 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   node toolchain's own volumes are unchanged (they already hid the host copy). Protection mounts
   inside a read-only directory (e.g. a `.venv` or `node_modules` placeholder under
   `.devcontainer/`) don't make the directories above them writable.
+- **Python bytecode caches in the workspace were writable by the agent.** Host Python loads a
+  `__pycache__/*.pyc` instead of the `.py` when it matches the source's timestamp and size, so
+  agent bytecode could run on the host with no change visible in `git diff`. Every `__pycache__`
+  is now read-only, and every directory with a `.py` file gets an empty read-only one; container
+  Python keeps its caches in `~/.cache/pycache` (`PYTHONPYCACHEPREFIX`). **Cost:** Python source
+  directories can't be renamed, moved or deleted inside the container; do that on the host.
+  Every start now warns when `PYTHONPYCACHEPREFIX` isn't set on the host (or points into the
+  workspace) and prints the command for your shell; set it, so host Python (3.8+) ignores the
+  workspace's caches (opt out of the warning with `DEVCONTAINER_PYCACHE_WARN=0` in `.env`). Not
+  covered: a `.pyc` placed directly next to the code; see `.devcontainer/docs/security.md`.
+  `.gitignore` now ignores `__pycache__/`.
 
 ### Changed
 - **Agent worktrees: the hooks are registered automatically.** With

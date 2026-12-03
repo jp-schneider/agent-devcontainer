@@ -725,6 +725,7 @@ plant_in_ro() {
     protect "$WS"
     [ "$status" -eq 0 ]
     not_grep -e '^rw .* -> /app/\.devcontainer' -e '^rw .* -> /app/\.vscode' -e '^rw .* -> /app/sub/\.devcontainer' <<< "$MOUNTS"
+    has_mount "ro $WS/.devcontainer/shared/x/__pycache__ -> /app/.devcontainer/shared/x/__pycache__"
     has_mount "ro $WS/.vscode/sub/node_modules -> /app/.vscode/sub/node_modules"
     has_mount "ro $WS/sub/.devcontainer/y/.venv -> /app/sub/.devcontainer/y/.venv"
     has_mount "rw $WS/sub -> /app/sub" # still pinned: it isn't inside a read-only mount
@@ -739,6 +740,45 @@ plant_in_ro() {
     has_mount "rw $WS/.devcontainer/shared/x -> /app/.devcontainer/shared/x"
     not_grep -e '^rw .* -> /app/\.vscode' -e '^rw .* -> /app/sub/\.devcontainer' <<< "$MOUNTS"
     no_duplicate_targets
+}
+
+# --- J: __pycache__ (host Python loads a .pyc whose header matches the source)
+
+@test "__pycache__: existing ones read-only, placeholders next to every .py, the source must exist" {
+    mkdir -p "$WS/pkg/sub/__pycache__" "$WS/docs" "$WS/old/__pycache__"
+    touch "$WS/run.py" "$WS/pkg/__init__.py" "$WS/pkg/sub/m.py" "$WS/docs/notes.md"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    for p in __pycache__ pkg/__pycache__ pkg/sub/__pycache__ old/__pycache__; do
+        has_mount "ro $WS/$p -> /app/$p"
+    done
+    [ -d "$WS/pkg/__pycache__" ] && [ -z "$(ls -A "$WS/pkg/__pycache__")" ]
+    [ ! -e "$WS/docs/__pycache__" ]
+    has_mount "rw $WS/pkg/sub -> /app/pkg/sub" # pinned parents
+    [ "$(grep -c 'create_host_path: false' "$OUT")" -ge 4 ]
+    no_duplicate_targets
+}
+
+@test "__pycache__: not inside venvs, node_modules or .git; a symlink warns and isn't bound" {
+    mkvenv "$WS/.venv"
+    mkdir -p "$WS/.venv/lib/python3.12/site-packages/p/__pycache__" "$WS/web/node_modules/x" "$WORK/elsewhere" "$WS/lib"
+    touch "$WS/.venv/lib/python3.12/site-packages/p/m.py" "$WS/web/node_modules/x/gyp.py" "$G/hooks/h.py" "$WS/lib/m.py"
+    ln -s "$WORK/elsewhere" "$WS/lib/__pycache__"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "WARNING lib/__pycache__ is a symlink and stays writable by the agent"
+    not_grep -e 'site-packages' -e 'node_modules/x' -e 'hooks/__pycache__' -e 'lib/__pycache__' <<< "$MOUNTS"
+    [ ! -e "$WS/.venv/lib/python3.12/site-packages/p/__pycache__/x" ] && [ ! -e "$WS/web/node_modules/x/__pycache__" ]
+    [ ! -e "$G/hooks/__pycache__" ]
+    no_duplicate_targets
+}
+
+@test "__pycache__: a name with spaces and quotes is bound and quoted" {
+    mkdir -p "$WS/my dir's code"
+    touch "$WS/my dir's code/m.py"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    has_mount "ro $WS/my dir's code/__pycache__ -> /app/my dir's code/__pycache__"
 }
 
 # --- Negative control

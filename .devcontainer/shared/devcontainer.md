@@ -38,6 +38,10 @@ user to make the change on the host.
 - `node_modules` in the workspace, and an empty one next to every `package.json`, unless the node
   toolchain gives that directory its own volume (then it is writable). Don't work around it: the
   user runs workspace `node_modules` on the host.
+- `__pycache__/` in every directory with Python code (empty, read-only; container Python keeps its
+  caches in `~/.cache/pycache`). Those directories and the ones above them can't be renamed, moved
+  or deleted here ("Device or resource busy"): for `git mv`, deleting a package or a
+  restructuring, ask the user to do it on the host. Don't write `.pyc` files into `/app`.
 - `.git/`, `.claude/`, submodules and allowlisted nested repos (and the directories above them)
   can't be renamed or moved: "Device or resource busy". Their contents stay writable as usual.
 - Don't create git repositories inside `/app` (`git init`, `git clone`): the next container start

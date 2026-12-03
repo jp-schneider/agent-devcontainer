@@ -34,8 +34,9 @@ BASH_UNDER_TEST=/bin/bash tests/run.sh   # scripts under test with another bash 
 
 | Suite | Covers |
 |---|---|
-| `protect-paths.bats` | read-only binds (main worktree, linked worktree, submodules, submodule workspace with generated pointer/config, `commondir` placeholder and planted-`commondir` aborts, `DEVCONTAINER_GIT_SUBMODULES_WRITABLE`, allowlisted repos and pointers), allowlist parsing (lenient spellings, comments, CRLF, ignored entries with warnings, unmatched entries), planted-repo aborts with the lines to add, secret masks (defaults, project file, `!` exceptions), awkward paths, `DEVCONTAINER_EDITABLE_BY_AGENT`, Python venvs (any name/depth, `create_host_path: false`, `.venv` placeholders at the root and `pyproject.toml` dirs, none inside venvs/`node_modules`/`.git`, pinned parents, symlink and root-venv warnings), `node_modules` (outermost only, placeholders next to `package.json`, node toolchain volume targets skipped, none inside venvs, symlink warning), pins: none inside read-only mounts (`.devcontainer/`, `.vscode/`, a submodule's `.devcontainer/`), `DEVCONTAINER_EDITABLE_BY_AGENT` |
-| `initialize.bats` | full `initialize.sh` on a repo copy with a fake `docker`: generated files, apt lists, `DEVCONTAINER_*` from `.env`, toolchain vs. `base`, the `latex` variant, several toolchains (order, missing-overlay warning, unknown toolchain), compose order |
+| `protect-paths.bats` | read-only binds (main worktree, linked worktree, submodules, submodule workspace with generated pointer/config, `commondir` placeholder and planted-`commondir` aborts, `DEVCONTAINER_GIT_SUBMODULES_WRITABLE`, allowlisted repos and pointers), allowlist parsing (lenient spellings, comments, CRLF, ignored entries with warnings, unmatched entries), planted-repo aborts with the lines to add, secret masks (defaults, project file, `!` exceptions), awkward paths, `DEVCONTAINER_EDITABLE_BY_AGENT`, Python venvs (any name/depth, `create_host_path: false`, `.venv` placeholders at the root and `pyproject.toml` dirs, none inside venvs/`node_modules`/`.git`, pinned parents, symlink and root-venv warnings), `node_modules` (outermost only, placeholders next to `package.json`, node toolchain volume targets skipped, none inside venvs, symlink warning), `__pycache__` (existing ones, placeholders next to `.py` files, not in venvs/`node_modules`/`.git`, symlink warning, quoting), pins: none inside read-only mounts (`.devcontainer/`, `.vscode/`, a submodule's `.devcontainer/`), `DEVCONTAINER_EDITABLE_BY_AGENT` |
+| `initialize.bats` | full `initialize.sh` on a repo copy with a fake `docker`: generated files, apt lists, `DEVCONTAINER_*` from `.env`, toolchain vs. `base`, the `latex` variant, several toolchains (order, missing-overlay warning, unknown toolchain), compose order, pycache warning and its opt-out |
+| `pycache-check.bats` | `shared/pycache-check.sh`: warning when `PYTHONPYCACHEPREFIX` is unset, relative or inside the workspace (symlinks resolved), silent when outside or without Python files, the command per shell (bash/`.bash_profile`, zsh, fish, other; without `$SHELL` from `getent`, else `dscl`) and that it works when pasted, WSL line, opt-out, always exit 0 |
 | `resolve-config.bats` | compose file list per variant, failure handling |
 | `host-override.bats` | WSL detection (hooks `PROC_VERSION`, `WSL_LIB_DIR`); agent-worktrees volume and `AGENT_WORKTREES_DIR` only with `DEVCONTAINER_AGENT_WORKTREES=1` (hook `ENV_FILE`) |
 | `agent-worktree.bats` | `shared/bin/agent-worktree` in container mode (clones in a temp dir, hooks `AGENT_WORKTREE_*`): create (base, names, trusted files from `/app`, identity, `.worktreeinclude`, uv venv links), push and its guard, remove/prune/list/status (venvs removed too), feature off; host mode (git worktree next to the repo); hook input without jq |
@@ -46,7 +47,7 @@ BASH_UNDER_TEST=/bin/bash tests/run.sh   # scripts under test with another bash 
 | `docs.bats` | relative links and anchors in all tracked Markdown resolve (`md-links.py`, GitHub heading slugs); the checker itself on a broken file link and anchor |
 | `toolchains.bats` | `shared/post-start.sh` dispatch (order, failures); uv `post-start.sh`: venv links (slugs, skipped dirs, existing links, root/venvs-dir arguments), `UV_CACHE_DIR` on the venvs volume; node `init-host.sh`: package dir discovery, generated overlay, mount points, host dirs, skipped paths |
 | `latex.bats` | latex `post-start.sh` with fake curl/gpg/install-tl/tlmgr: signature by the pinned key (another key bundled with the installer is rejected), checksum, release year, interrupted install, offline, install-tl/tlmgr failures, lock, package names from both lists (only missing ones; non-names skipped); one test with real gpg (skipped without gpg); `init-host.sh`, `install.sh` PATH snippet, package lists |
-| `gitignore.bats` | `.gitignore`: `.venv` and the uv `.venv-<worktree>.ct` symlinks ignored at any depth; similar names not; LaTeX build files ignored, sources, `*.log` and `*.out` not |
+| `gitignore.bats` | `.gitignore`: `.venv`, the uv `.venv-<worktree>.ct` symlinks and `__pycache__/` ignored at any depth; similar names not; LaTeX build files ignored, sources, `*.log` and `*.out` not |
 | `adopt.bats` | `--adopt` in a foreign repo: legacy move (content, mode), seeding, `.gitignore` union, remaining conflicts, warnings, then a regular update; refusals |
 
 **Rules for tests:**
@@ -95,6 +96,12 @@ After changes to the Dockerfile, compose files or host scripts:
      `touch /app/node_modules/x` fails and `npm install` **on the host** fills the placeholder; with
      it, `findmnt /app/node_modules` shows the volume (not a read-only bind) and `npm install` in
      the container works.
+   - Bytecode: `python3 -c 'import sys; print(sys.pycache_prefix)'` prints
+     `/home/vscode/.cache/pycache`; in a project with `pkg/m.py`, `touch /app/pkg/__pycache__/x`
+     fails, `rm -r /app/pkg` fails ("Device or resource busy", the documented cost) and
+     `python3 -c 'import pkg.m'` works without writing into `pkg/__pycache__`. On the host, the
+     start log shows the `pycache-check` warning until `PYTHONPYCACHEPREFIX` is set (paste the
+     printed command, restart VS Code), then none.
    - `cat /app/.env` prints nothing; variables from `container.env` are in `env`.
    - `env | grep -E "HOST_HOME|LOCAL_WORKSPACE_FOLDER|GIT_COMMON_DIR"` prints nothing, while `UV_PROJECT_ENVIRONMENT` is set.
    - A commit still works: `git commit --allow-empty -m test`, then `git reset --soft HEAD~1`.

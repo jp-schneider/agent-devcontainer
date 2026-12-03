@@ -23,6 +23,9 @@ What happens when VS Code ("Reopen in Container") or the devcontainer CLI opens 
      opening `{`, and when it can't (an existing `hooks` key, not a plain object) it **aborts the
      start** with instructions. It writes in place, so a running container's file bind mount sees
      the change;
+   - runs `pycache-check.sh`: if the workspace has Python files and the host's
+     `PYTHONPYCACHEPREFIX` is unset, relative or inside the workspace, it warns with the command
+     for the user's shell (never fails; `DEVCONTAINER_PYCACHE_WARN=0` turns it off);
    - runs `protect-paths.sh`, which writes `.devcontainer/.generated/compose.protect.yml` (read-only
      binds; see [security.md](security.md)). If it finds a planted nested repo, it **aborts the
      start**: the script exits non-zero and leaves no overlay, so compose can't start either;
@@ -150,7 +153,7 @@ in the workspace.
   - The mount must not be unconditional. On native Linux, Docker would create an empty
     root-owned `/usr/lib/wsl` on the host (`create_host_path: true`). On macOS the path isn't shared.
 
-`initialize.sh`, `host-override.sh`, `claude-hooks.sh` and `init-host.sh` run on the host, so they must stay
+`initialize.sh`, `host-override.sh`, `claude-hooks.sh`, `pycache-check.sh` and `init-host.sh` run on the host, so they must stay
 **bash 3.2 compatible** (macOS system bash): no `mapfile`, `${var,,}`, associative arrays,
 or `${arr[@]}` on empty arrays under `set -u`.
 

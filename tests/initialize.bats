@@ -169,6 +169,18 @@ apt_list() {
     grep -q 'compose.resolved.yml' "$GEN/compose.protect.yml"
 }
 
+@test "pycache check: warns without PYTHONPYCACHEPREFIX, start still succeeds; opt-out silences it" {
+    touch "$WS/run.py"
+    PYTHONPYCACHEPREFIX='' init python-uv-gpu uv
+    [ "$status" -eq 0 ]
+    output_has "pycache-check: WARNING PYTHONPYCACHEPREFIX is not set"
+    [ -d "$WS/__pycache__" ] # read-only placeholder from protect-paths
+    echo "DEVCONTAINER_PYCACHE_WARN=0" >> "$WS/.env"
+    PYTHONPYCACHEPREFIX='' init python-uv-gpu uv
+    [ "$status" -eq 0 ]
+    not_grep -e 'pycache-check' <<< "$output"
+}
+
 @test "negative control: a planted repo makes initialize fail" {
     git init -q "$WS/planted"
     init python-uv-gpu uv

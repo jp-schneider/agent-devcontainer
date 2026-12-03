@@ -44,6 +44,7 @@ user-facing guides that stay in every derived repo start at [.devcontainer/READM
     ├── initialize.sh            host-side, before every start
     ├── host-override.sh         host detection → .generated/compose.host.yml
     ├── claude-hooks.sh          agent worktrees on: worktree hooks → .claude/settings.local.json
+    ├── pycache-check.sh         warns if host PYTHONPYCACHEPREFIX is unset (workspace __pycache__/)
     ├── protect-paths.sh         read-only binds + secret masks → .generated/compose.protect.yml
     ├── mask-patterns.txt        regexes of files hidden from the container
     ├── claude-settings.default.json  default .claude/settings.json: deny rules for secret files
