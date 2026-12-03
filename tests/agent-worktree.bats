@@ -21,6 +21,7 @@ setup() {
 }
 
 teardown() {
+    chmod -R u+w "$WORK" 2> /dev/null || true # the read-only submodule tests
     teardown_workdir
 }
 
@@ -313,6 +314,207 @@ commit_in() {
     [ "$status" -eq 0 ]
     [ -z "$(find "$WT/a" -name '.venv*' -print)" ]
     [ ! -e "$WORK/venvs" ]
+}
+
+# --- container: submodules
+
+# with_submodules: /app gets submodule lib (a pyproject.toml, nested submodule inner), initialised,
+# and submodule cold, not initialised. The original repos are deleted afterwards, so anything that
+# reaches for the .gitmodules URLs fails: checkouts must come from /app (offline).
+with_submodules() {
+    new_repo "$WORK/inner"
+    new_repo "$WORK/lib"
+    commit_in "$WORK/lib" pyproject.toml '[project]'
+    git -C "$WORK/lib" -c protocol.file.allow=always submodule add -q "$WORK/inner" inner
+    git -C "$WORK/lib" commit -q -m inner
+    new_repo "$WORK/cold"
+    git -C "$APP" -c protocol.file.allow=always submodule add -q "$WORK/lib" lib
+    git -C "$APP" -c protocol.file.allow=always submodule update -q --init --recursive
+    git -C "$APP" -c protocol.file.allow=always submodule add -q "$WORK/cold" cold
+    git -C "$APP" submodule deinit -q -f cold
+    git -C "$APP" commit -q -m submodules
+    rm -rf "${WORK:?}/inner" "${WORK:?}/lib" "${WORK:?}/cold"
+}
+
+# no_branch <repo> <branch>: fails if the branch exists (a bare `! cmd` doesn't fail a bats test)
+no_branch() {
+    if git -C "$1" rev-parse --verify -q "refs/heads/$2" > /dev/null; then
+        echo "unexpected branch $2 in $1" >&2
+        return 1
+    fi
+}
+
+# bump <clone>: commit a change in the clone's checkout of lib and record it in the clone
+bump() {
+    commit_in "$1/lib" g "${2:-sub change}"
+    git -C "$1" add lib
+    git -C "$1" commit -q -m "bump lib"
+}
+
+@test "submodules: create links those initialised in /app (skip-worktree), others stay empty; commit -a keeps the gitlink" {
+    with_submodules
+    aw create a
+    [ "$status" -eq 0 ]
+    [ "$(readlink "$WT/a/lib")" = "$APP/lib" ]
+    [ -d "$WT/a/cold" ]
+    [ ! -L "$WT/a/cold" ]
+    [ -z "$(ls -A "$WT/a/cold")" ]
+    [ -z "$(git -C "$WT/a" status --porcelain)" ]
+    echo y > "$WT/a/f"
+    git -C "$WT/a" commit -q -a -m edit
+    [ "$(git -C "$WT/a" ls-tree HEAD lib | cut -c1-6)" = 160000 ]
+    not_grep -q WARNING <<< "$output"
+}
+
+@test "submodules: create warns when /app's checkout of a submodule isn't the recorded commit" {
+    with_submodules
+    commit_in "$APP/lib" moved
+    aw create a
+    [ "$status" -eq 0 ]
+    output_has "WARNING submodule lib links to $APP/lib"
+}
+
+@test "submodules: isolated checkouts from /app's repositories (offline), at the recorded commit, nested too" {
+    with_submodules
+    aw create a
+    cd "$WT/a"
+    aw submodules
+    [ "$status" -eq 0 ]
+    [ ! -L lib ]
+    [ -e lib/.git ]
+    [ -e lib/inner/.git ]
+    [ "$(git -C lib remote get-url origin)" = "$APP/.git/modules/lib" ]
+    [ "$(git -C lib rev-parse HEAD)" = "$(git rev-parse HEAD:lib)" ]
+    [ "$(git -C lib/inner rev-parse HEAD)" = "$(git -C lib rev-parse HEAD:inner)" ]
+    [ -z "$(git status --porcelain)" ]
+    aw submodules lib
+    [ "$status" -eq 0 ]
+    output_has "checked out already"
+}
+
+@test "submodules: not initialised in /app, not a submodule: refused" {
+    with_submodules
+    aw create a
+    cd "$WT/a"
+    aw submodules cold
+    [ "$status" -eq 1 ]
+    output_has "submodule cold is not initialised in $APP"
+    aw submodules f
+    [ "$status" -eq 1 ]
+    output_has "f is not a submodule"
+}
+
+@test "submodules: refused while /app's repository of it (or of a nested one) is read-only; the link stays" {
+    with_submodules
+    aw create a
+    cd "$WT/a"
+    chmod a-w "$APP/.git/modules/lib/refs/heads"
+    aw submodules lib
+    [ "$status" -eq 1 ]
+    output_has "DEVCONTAINER_GIT_SUBMODULES_WRITABLE=1"
+    [ -L lib ]
+    chmod u+w "$APP/.git/modules/lib/refs/heads"
+    chmod a-w "$APP/.git/modules/lib/modules/inner/objects"
+    aw submodules lib
+    [ "$status" -eq 1 ]
+    output_has "submodule lib/inner: its repository"
+    [ -L lib ]
+}
+
+@test "submodules: AGENT_WORKTREE_SUBMODULES checks out at creation; a refusal leaves no clone" {
+    with_submodules
+    AGENT_WORKTREE_SUBMODULES=lib aw create a
+    [ "$status" -eq 0 ]
+    [ ! -L "$WT/a/lib" ]
+    [ -e "$WT/a/lib/.git" ]
+    chmod a-w "$APP/.git/modules/lib/refs/heads"
+    AGENT_WORKTREE_SUBMODULES=lib aw create b
+    [ "$status" -eq 1 ]
+    output_has "AGENT_WORKTREE_SUBMODULES"
+    [ ! -e "$WT/b" ]
+}
+
+@test "submodules push: submodule commits first, as worktree-<name> in /app's repository; then the clone" {
+    with_submodules
+    aw create a
+    cd "$WT/a"
+    aw submodules lib
+    bump "$WT/a"
+    aw push
+    [ "$status" -eq 0 ]
+    [ "$(git -C "$APP/lib" rev-parse worktree-a)" = "$(git -C lib rev-parse HEAD)" ]
+    [ "$(git -C "$APP" rev-parse worktree-a)" = "$(git rev-parse HEAD)" ]
+    cd "$WORK"
+    aw remove a
+    [ "$status" -eq 0 ]
+}
+
+@test "submodules push: unchanged checked-out submodules get no branch" {
+    with_submodules
+    aw create a
+    cd "$WT/a"
+    aw submodules lib
+    commit_in "$WT/a" top
+    aw push
+    [ "$status" -eq 0 ]
+    git -C "$APP" rev-parse --verify -q worktree-a
+    no_branch "$APP/lib" worktree-a
+}
+
+@test "submodules push: refused before anything is written (read-only repo, guard, unavailable recorded commit)" {
+    with_submodules
+    aw create a
+    cd "$WT/a"
+    aw submodules lib
+    bump "$WT/a"
+    chmod a-w "$APP/.git/modules/lib/refs/heads"
+    aw push
+    [ "$status" -eq 1 ]
+    output_has "submodule lib has new commits, but its repository in $APP is read-only"
+    chmod u+w "$APP/.git/modules/lib/refs/heads"
+    commit_in lib .vscode/settings.json '{}'
+    aw push
+    [ "$status" -eq 1 ]
+    output_has "submodule lib: commits touch paths"
+    git -C lib reset -q --hard HEAD~2
+    aw push
+    [ "$status" -eq 1 ]
+    output_has "lib records commit"
+    no_branch "$APP" worktree-a
+    no_branch "$APP/lib" worktree-a
+}
+
+@test "submodules remove/prune: work only in a checked-out submodule keeps the clone" {
+    with_submodules
+    aw create a
+    cd "$WT/a"
+    aw submodules lib
+    echo z > lib/untracked
+    cd "$WORK"
+    aw remove a
+    [ "$status" -eq 1 ]
+    rm "$WT/a/lib/untracked"
+    bump "$WT/a"
+    git -C "$WT/a" push -q origin HEAD:refs/heads/elsewhere # the clone itself pushed around the tool
+    aw remove a
+    [ "$status" -eq 1 ]
+    output_has "1 unpushed commit(s)"
+    aw prune --yes
+    [ -d "$WT/a" ]
+}
+
+@test "submodules uv: no venv link through a link into /app; a checked-out submodule gets its own" {
+    with_submodules
+    export UV_VENVS_ROOT="$WORK/venvs/ws" UV_PROJECT_ENVIRONMENT=.venv-t.ct
+    export AGENT_WORKTREE_LINK_VENVS="$SHARED/toolchains/uv/post-start.sh"
+    aw create a
+    [ "$status" -eq 0 ]
+    [ ! -e "$APP/lib/.venv-t.ct" ]
+    cd "$WT/a"
+    aw submodules lib
+    [ "$status" -eq 0 ]
+    [ "$(readlink lib/.venv-t.ct)" = "$WORK/venvs/ws-worktrees/a/lib" ]
+    [ -z "$(git status --porcelain)" ] && [ -z "$(git -C lib status --porcelain)" ]
 }
 
 @test "usage: unknown command prints the usage and exits 2" {

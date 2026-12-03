@@ -42,6 +42,9 @@ services:
       CLAUDE_CONFIG_DIR: /home/vscode/.claude
       # Read by shared/post-start.sh to run each toolchain's post-start.sh
       DEVCONTAINER_TOOLCHAINS: ${TOOLCHAINS:-}
+      # Bytecode caches outside the workspace: container Python never reads or writes the
+      # workspace's __pycache__/ (read-only placeholders there, see protect-paths.sh)
+      PYTHONPYCACHEPREFIX: /home/vscode/.cache/pycache
     env_file:
       # container.env, not .env: .env is host-only and masked in the container (protect-paths.sh)
       - ${LOCAL_WORKSPACE_FOLDER}/container.env

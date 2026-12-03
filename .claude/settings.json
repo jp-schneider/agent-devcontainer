@@ -1,5 +1,9 @@
 {
   "permissions": {
+    "allow": [
+      "Read(**/.env.example)",
+      "Read(**/container.env.example)"
+    ],
     "deny": [
       "Read(**/.env)",
       "Read(**/.env.*)",

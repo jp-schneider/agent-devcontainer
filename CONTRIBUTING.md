@@ -86,11 +86,19 @@ These are easy to break by accident and matter for security:
       `security.md` if the security picture changes), `.devcontainer/README.md` and `docs/` as needed.
 - [ ] `CHANGELOG.md`: an entry under **[Unreleased]**. No version bump, unless the PR is meant to be
       a release (maintainer, see below).
+- [ ] If the change alters how the template is used (something stops working, needs an action,
+      or behaves differently): an entry under `## Unreleased` in
+      [upgrade-notes.md](.devcontainer/docs/upgrade-notes.md) (add the heading if it isn't there,
+      right below the intro). Users see it when they update. Each entry is a `### <title>` with
+      three paragraphs: **What changes for you:** (what they will notice), **Old behaviour:** (the
+      switch to get it back, or plainly that there is none, and the workaround) and **Security:**
+      (what it protects against, or what going back costs; link `security.md`). Features and
+      fixes that need nothing from users stay in the CHANGELOG only.
 
 ## Releases (maintainer)
 
 Versions follow [SemVer](https://semver.org/); while at 0.x, a minor version may break things,
-with migration notes in the changelog.
+with upgrade notes (below).
 
 **Only a PR that ran `prepare.sh` is a release.** Every other PR adds its CHANGELOG entry under
 **[Unreleased]** and releases nothing when merged; its changes ship with the next release. A
@@ -102,7 +110,9 @@ release is then one pull request: it bumps the version, and merging it publishes
    bash .github/release/prepare.sh x.y.z   # commits "Release vx.y.z", prints the release notes
    ```
    [prepare.sh](.github/release/prepare.sh) sets `.devcontainer/VERSION`, turns **[Unreleased]**
-   into `## [x.y.z] - YYYY-MM-DD` under a new empty **[Unreleased]**, and commits both files. It
+   into `## [x.y.z] - YYYY-MM-DD` under a new empty **[Unreleased]**, renames `## Unreleased` in
+   the upgrade notes to `## x.y.z - YYYY-MM-DD` (no new empty one), and commits these files. It
+   warns when the release has Changed, Removed or Security entries but no upgrade notes. It
    refuses a dirty working tree (untracked files included), an existing version or an empty
    **[Unreleased]**. Run `tests/run.sh` afterwards: CI does the same on the PR.
 2. **Merge** once CI is green (squash).

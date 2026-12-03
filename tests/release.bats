@@ -142,6 +142,88 @@ untouched() {
     cmp -s "$R/CHANGELOG.md" "$WORK/CHANGELOG.orig"
 }
 
+# --- Upgrade notes (.devcontainer/docs/upgrade-notes.md)
+
+# notes_fixture <body>: commit an upgrade-notes file with the given sections
+notes_fixture() {
+    mkdir -p "$R/.devcontainer/docs"
+    printf '# Upgrade notes\n\nIntro.\n\n%b' "$1" > "$R/.devcontainer/docs/upgrade-notes.md"
+    git -C "$R" add -A
+    git -C "$R" commit -q -m notes
+}
+# notes_incomplete <file>: the "### " entries that lack one of the three parts
+notes_incomplete() {
+    awk '
+        function check() { if (title != "" && parts != 7) print "incomplete entry: " title }
+        /^### / { check(); title = $0; parts = 0; next }
+        /^## / { check(); title = ""; next }
+        /^\*\*What changes for you:\*\*/ { parts += 1 }
+        /^\*\*Old behaviour:\*\*/ { parts += 2 }
+        /^\*\*Security:\*\*/ { parts += 4 }
+        END { check() }
+    ' "$1"
+}
+# prepare_split <args...>: prepare.sh with stdout and stderr in $WORK/out and $WORK/err
+prepare_split() {
+    (cd "$R" && "$BASH_UNDER_TEST" "$PREPARE" "$@" > "$WORK/out" 2> "$WORK/err")
+}
+
+@test "upgrade notes: '## Unreleased' dated (no fresh one), file in the release commit, tree clean" {
+    notes_fixture '## Unreleased\n\n### new\n\n## 0.1.0 - 2026-10-01\n\n### old\n'
+    prepare_split 0.2.0 2026-10-21
+    [ ! -s "$WORK/err" ]
+    [ "$(cat "$WORK/out")" = "$(printf '### Added\n- New thing.\n\n### Changed\n- Old thing.')" ]
+    [ "$(grep '^## ' "$R/.devcontainer/docs/upgrade-notes.md" | tr '\n' '|')" = "## 0.2.0 - 2026-10-21|## 0.1.0 - 2026-10-01|" ]
+    [ "$(git -C "$R" diff --name-only HEAD~1 HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".devcontainer/VERSION .devcontainer/docs/upgrade-notes.md CHANGELOG.md " ]
+    [ -z "$(git -C "$R" status --porcelain)" ]
+}
+
+@test "upgrade notes: warning (stderr only) when Changed/Security entries have no notes; silent otherwise" {
+    notes_fixture '## 0.1.0 - 2026-10-01\n\n### old\n'
+    prepare_split 0.2.0 2026-10-21
+    grep -qF "WARNING the release has Changed/Removed/Security entries" "$WORK/err"
+    not_grep WARNING "$WORK/out"
+    [ "$(git -C "$R" log -1 --format=%s)" = "Release v0.2.0" ]
+    # Next release with only a Fixed entry: no warning
+    awk '{ print } /^## \[Unreleased\]/ { print ""; print "### Fixed"; print "- A fix." }' \
+        "$R/CHANGELOG.md" > "$WORK/cl"
+    cat "$WORK/cl" > "$R/CHANGELOG.md"
+    git -C "$R" commit -q -am "fix entry"
+    prepare_split 0.2.1 2026-10-22
+    [ ! -s "$WORK/err" ]
+}
+
+@test "upgrade notes: the repo's own file has dated or Unreleased sections, newest first, three parts per entry" {
+    f="$REPO_ROOT/.devcontainer/docs/upgrade-notes.md"
+    prev=""
+    while IFS= read -r h; do
+        v="${h#\#\# }"
+        if [ "$v" = Unreleased ]; then
+            [ -z "$prev" ] || { echo "Unreleased not first" >&2; return 1; }
+            prev=Unreleased
+            continue
+        fi
+        printf '%s\n' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+ - [0-9]{4}-[0-9]{2}-[0-9]{2}' \
+            || { echo "bad heading: $h" >&2; return 1; }
+        v="${v%% *}"
+        if [ -n "$prev" ] && [ "$prev" != Unreleased ]; then
+            [ "$(printf '%s\n%s\n' "$v" "$prev" | sort -V | tail -n 1)" = "$prev" ] && [ "$v" != "$prev" ] \
+                || { echo "not newest first: $prev then $v" >&2; return 1; }
+        fi
+        prev="$v"
+    done <<< "$(grep '^## ' "$f")"
+    run notes_incomplete "$f"
+    [ "$output" = "" ] || { echo "$output" >&2; return 1; }
+}
+
+@test "negative control: an entry without its Security part is caught" {
+    awk '/^\*\*Security:\*\*/ && !done { done = 1; next } { print }' \
+        "$REPO_ROOT/.devcontainer/docs/upgrade-notes.md" > "$WORK/notes"
+    run notes_incomplete "$WORK/notes"
+    [ "$(printf '%s\n' "$output" | wc -l)" -eq 1 ]
+    output_has "incomplete entry: ### "
+}
+
 @test "negative control: untouched() detects a change" {
     echo "x" >> "$R/CHANGELOG.md"
     if untouched; then

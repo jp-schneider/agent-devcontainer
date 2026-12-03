@@ -119,7 +119,9 @@ could escape the container the next time you start it or use git there.
   `/app/.git`, `/app/.claude`, known nested repos, their `.git` and `.claude`, and every directory
   above them. Masks need none (a moved `/dev/null` still masks); outside `/app` the parents are
   root-owned. Side effect: the agent can't rename or move these directories (`git mv` of a
-  submodule fails).
+  submodule fails). A directory **inside** a read-only mount gets no pin: renaming there fails
+  anyway, and a writable self-bind would make that part of the read-only mount writable (a
+  placeholder in `.devcontainer/shared/x/` must not turn `/app/.devcontainer/shared` writable).
 
 | Path (inside the container) | Why | Effect for the agent |
 |---|---|---|
@@ -131,6 +133,9 @@ could escape the container the next time you start it or use git there.
 | `/app/.git` (linked worktree, submodule workspace) | pointer file; redirecting it changes which gitdir host git uses | read-only (submodule workspace: a generated pointer, see below) |
 | `.claude/settings.json`, `.claude/settings.local.json`, `.mcp.json` | hooks and MCP servers run when Claude Code runs **on the host**; permission rules | read-only; in-container "always allow" approvals don't persist |
 | `.vscode/` | tasks (`runOn: folderOpen`), interpreter and terminal settings in the host VS Code | read-only |
+| Python venvs: every directory with a `pyvenv.cfg` (prune `.git`, `node_modules`; symlinks not followed), plus `.venv` at the root and next to every `pyproject.toml` outside a venv | the host runs `bin/activate`, console scripts, `*.pth` and `sitecustomize.py` (every interpreter start); gitignored, so a change isn't visible in `git diff` | read-only, `create_host_path: false` (a venv removed after the scan fails the start instead of leaving an empty host dir). A `.venv` symlink can't be bound in place: warning only. A venv at the workspace root: warning only (it would make `/app` read-only) |
+| `node_modules`: every one in the workspace (the outermost; prune `.git`, venvs) plus one next to every `package.json` outside `node_modules` and venvs, except the node toolchain's volume targets (`.generated/mountpoints.txt`) | the host runs `.bin/*` and package code (`npm test`, `npx`, build scripts); gitignored | read-only, `create_host_path: false`. Toolchain targets are skipped: compose merges mounts by target and `compose.protect.yml` is last, so a bind would replace the volume (which hides the host copy anyway). A symlink: warning only |
+| `__pycache__`: every one in the workspace plus one in every directory with a `.py` file (venvs, `node_modules`, `.git` not searched) | host Python loads `<dir>/__pycache__/<mod>.cpython-XY.pyc` when its header matches the source's mtime and size (default timestamp invalidation): agent bytecode for an unchanged `.py`, invisible in `git diff` | read-only, `create_host_path: false`. Container Python uses `PYTHONPYCACHEPREFIX=/home/vscode/.cache/pycache` (`compose.core.yml`), so it never needs them. Cost: Python source directories and their parents become mount points (pins): no rename, move or delete in the container. The real fix is `PYTHONPYCACHEPREFIX` on the host; `pycache-check.sh` warns at every start until it is set outside the workspace (`DEVCONTAINER_PYCACHE_WARN=0`). Opt-out of the mounts: `DEVCONTAINER_PYCACHE_MOUNTS=0`, honoured only while `pycache-check.sh --prefix-ok` passes in the `initializeCommand` environment (prefix set, absolute, outside the workspace); otherwise ignored with a warning, so the switch alone never removes the protection. On by default because the check sees only VS Code's environment: `sudo`, cron, `env -i` and environment-filtering tools don't get the variable. Not covered: sourceless `.pyc` next to the code (imported like a module, also with the prefix), Python < 3.8 (no prefix support) |
 | the above in known nested repos: `<dir>/.devcontainer/`, `<dir>/.vscode/`, `<dir>/.claude/settings*.json`, `<dir>/.mcp.json` | the nested repo can be opened on the host on its own (devcontainer, VS Code, Claude Code) | read-only; the rest of `<dir>/.claude/` stays writable |
 | files matching `mask-patterns.txt` (anywhere in the workspace): `.env*`, `*.env`, private keys, `.netrc`/`.npmrc`/`.pypirc`, cloud credentials, `secrets.*`, tfvars/tfstate | host-only config and secrets | masked with `/dev/null` (empty, read-only). The host copy is untouched. Exceptions: `container.env`, `.env.example/.sample/.template`, the generated `shared/.env` |
 
@@ -148,7 +153,12 @@ isn't for a normal repo.
 
 **Placeholders:** paths that don't exist yet can't be mounted read-only, so the script creates
 them first: an empty `.vscode/`, `.claude/settings*.json` = `{}`, `.mcp.json` =
-`{"mcpServers": {}}`, `.env`, `.git/{hooks,modules,worktrees}/` and `.git/commondir` = `.`.
+`{"mcpServers": {}}`, `.env`, `.git/{hooks,modules,worktrees}/` and `.git/commondir` = `.`, an
+empty `.venv/` at the root and next to every `pyproject.toml` (gitignored; that host `uv sync` and
+`python -m venv` fill an existing empty directory is a host check, `testing.md`), and an empty
+`node_modules/` next to every `package.json` (gitignored). Venvs under other names, and package
+directories, that the agent creates during a session are not covered (they look like the user's at
+the next start); see the user-facing gap list.
 
 **Template development switch:** `DEVCONTAINER_EDITABLE_BY_AGENT=1` in `.env` (host-only, so the
 agent can neither read nor set it) leaves `.devcontainer/` writable. Every start prints a warning.

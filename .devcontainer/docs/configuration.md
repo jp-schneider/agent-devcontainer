@@ -54,18 +54,24 @@ project, create `.devcontainer/mask-patterns.txt` (same format; `!` lines unmask
 
 All template settings are `DEVCONTAINER_*` lines in the root `.env` on the host (masked in the
 container, so the agent can't read or change them). They take effect at the next container start.
+**[`.env.example`](../../.env.example)** lists all of them with their defaults and security notes,
+and **[`container.env.example`](../../container.env.example)** the settings for `container.env`.
+Both are reference only: every line is commented out, and neither file is copied for you. Copy
+only the lines you change; a copied default would stay fixed if a later version changes it.
 
 | Line | Effect |
 |---|---|
 | `DEVCONTAINER_GIT_SUBMODULES_WRITABLE=1` | Commits inside submodules, nested ones too: their gitdirs become writable, hooks/config/`modules/`/`worktrees/`/`commondir` stay read-only. See [security.md](security.md#protected-paths). |
 | `DEVCONTAINER_EDITABLE_BY_AGENT=1` | Leaves `.devcontainer/` writable, for developing the template itself. **Removes a protection:** the agent can change what runs on your host at the next start. Don't use it in projects. |
 | `DEVCONTAINER_AGENT_WORKTREES=1` | Agent worktrees in the container: `claude --worktree` and subagents with `isolation: worktree` get their own clone of the workspace in the volume `agent-sandbox-<worktree>-worktrees` at `/worktrees`. Needs a rebuild the first time. See [customizing.md](customizing.md#how-do-agents-work-in-parallel-worktrees). |
+| `DEVCONTAINER_PYCACHE_WARN=0` | Turns off the start warning that the host's `PYTHONPYCACHEPREFIX` isn't set (or points into the workspace). Without it, host Python loads bytecode from the workspace's `__pycache__/`, which the agent can write. Prefer setting the variable: the warning prints the command. See [security.md](security.md#protected-paths). |
+| `DEVCONTAINER_PYCACHE_MOUNTS=0` | Leaves `__pycache__/` directories writable in the container, so Python directories can be renamed, moved and deleted there again. **Takes effect only while `PYTHONPYCACHEPREFIX` on this host is set to an absolute path outside the workspace** (otherwise the start says it ignored the switch). Remaining risk: host Python processes that don't get the variable (`sudo`, cron, `env -i`, tools that filter the environment, Python < 3.8) still load the workspace's caches. See [security.md](security.md#protected-paths). |
 | `DEVCONTAINER_LMSTUDIO_URL=http://<host>:1234` | LM Studio server for the host overlay (default `http://host.docker.internal:1234`). See [customizing.md](customizing.md#how-do-i-use-local-models-lm-studio). |
 | `DEVCONTAINER_LMSTUDIO_MODELS_DIR=<path>` | Model folder for the sidecar overlay (default `~/.lmstudio/models`). |
-| `DEVCONTAINER_<YOUR_NAME>=…` | Your own compose-time variables, e.g. mount sources in `compose.project.yml`. See [customizing.md](customizing.md#how-do-i-mount-other-files-or-folders-datasets-model-weights-). |
+| `DEVCONTAINER_<YOUR_NAME>=…` | Your own compose-time variables, e.g. mount sources in `compose.project.yml` (`DEVCONTAINER_DATA_PATH` in `.env.example`). See [customizing.md](customizing.md#how-do-i-mount-other-files-or-folders-datasets-model-weights-). |
 
-- **The switches must match exactly** `NAME=1` on a line of its own: no spaces, quotes or
-  `export`. Anything else counts as off. The two that remove a protection
+- **The switches must match exactly** `NAME=1` (or `NAME=0` for the ones that are on by default)
+  on a line of its own: no spaces, quotes or `export`. Anything else counts as the default. The two that remove a protection
   (`…_SUBMODULES_WRITABLE`, `…_EDITABLE_BY_AGENT`) print a warning at every start while on.
 - **Unprefixed lines never reach compose or the container;** `container.env` is the file for
   environment variables inside the container (see above).
@@ -152,7 +158,10 @@ For conda, use Miniforge (conda-forge), not the Anaconda `defaults` channel, whi
   can't cross mounts). An extra venv with the same packages then costs almost no disk. Trade-off:
   patching an installed package in place changes it in every venv that shares it. To undo,
   run `uv cache clean <pkg>` and `uv sync --reinstall-package <pkg>`. Opt out with `UV_LINK_MODE=copy` in
-  `container.env`. Shrink the cache with `uv cache prune`.
+  `container.env`. Shrink the cache with `uv cache prune`. A venv that existed before the cache moved
+  to the volume (template ≤ 0.1.7) keeps its copied files: a plain `uv sync` changes nothing, because
+  everything is already installed. Run `uv sync --reinstall` once (it downloads everything into the
+  cache again) to switch it to hardlinks.
 - **Agent worktrees:** each clone gets its own venvs in `~/.virtualenvs/<worktree>-devcontainer-worktrees/<name>/`
   on the same volume. `agent-worktree remove`/`prune` delete them with the clone.
 - **uv's Python installs:** they're shared across all projects in the external volume

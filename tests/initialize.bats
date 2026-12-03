@@ -169,6 +169,36 @@ apt_list() {
     grep -q 'compose.resolved.yml' "$GEN/compose.protect.yml"
 }
 
+@test "pycache check: warns without PYTHONPYCACHEPREFIX, start still succeeds; opt-out silences it" {
+    touch "$WS/run.py"
+    PYTHONPYCACHEPREFIX='' init python-uv-gpu uv
+    [ "$status" -eq 0 ]
+    output_has "pycache-check: WARNING PYTHONPYCACHEPREFIX is not set"
+    [ -d "$WS/__pycache__" ] # read-only placeholder from protect-paths
+    echo "DEVCONTAINER_PYCACHE_WARN=0" >> "$WS/.env"
+    PYTHONPYCACHEPREFIX='' init python-uv-gpu uv
+    [ "$status" -eq 0 ]
+    not_grep -e 'pycache-check' <<< "$output"
+}
+
+@test ".env.example shows the defaults: its settings uncommented give the same start as an empty .env" {
+    touch "$WS/run.py" "$WS/container.env"
+    : > "$WS/.env"
+    PYTHONPYCACHEPREFIX='' init python-uv-gpu uv
+    [ "$status" -eq 0 ]
+    for f in compose.protect.yml compose.host.yml; do cp "$GEN/$f" "$WORK/empty.$f"; done
+    empty_out="$output"
+    # every setting with a concrete value (not "<…>") becomes an active line
+    sed -n 's/^#\(DEVCONTAINER_[A-Z_]*=[^<]*\)$/\1/p' "$WS/.env.example" > "$WS/.env"
+    [ -s "$WS/.env" ]
+    PYTHONPYCACHEPREFIX='' init python-uv-gpu uv
+    [ "$status" -eq 0 ]
+    for f in compose.protect.yml compose.host.yml; do
+        cmp "$WORK/empty.$f" "$GEN/$f" || { diff "$WORK/empty.$f" "$GEN/$f" >&2; return 1; }
+    done
+    [ "$output" = "$empty_out" ] || { diff <(echo "$empty_out") <(echo "$output") >&2; return 1; }
+}
+
 @test "negative control: a planted repo makes initialize fail" {
     git init -q "$WS/planted"
     init python-uv-gpu uv

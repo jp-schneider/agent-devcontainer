@@ -2,7 +2,9 @@
 
 Your template version is in `.devcontainer/VERSION`; releases and their changes are listed at
 https://github.com/jp-schneider/agent-devcontainer/releases. `update-from-template.sh` merges a
-template release into your repo and leaves the result uncommitted, so you review it first.
+template release into your repo and leaves the result uncommitted, so you review it first. It
+ends with the **upgrade notes** for your version step: what changes in use, how to get the old
+behaviour back, and the security reasons ([all upgrade notes](upgrade-notes.md)).
 
 - [Quick start](#quick-start)
 - [Usage](#usage)
@@ -11,6 +13,7 @@ template release into your repo and leaves the result uncommitted, so you review
 - [History: merge base and squash merges](#history-merge-base-and-squash-merges)
 - [Ignored files in the way](#ignored-files-in-the-way)
 - [What adopting changes](#what-adopting-changes)
+- [Upgrade notes](#upgrade-notes)
 - [Problems](#problems)
 
 ## Quick start
@@ -20,6 +23,7 @@ On the host, from the repository root, with a clean working tree:
 ```bash
 bash .devcontainer/update-from-template.sh           # latest release (vX.Y.Z tag)
 git status                                           # conflicts, if any
+less .devcontainer/.generated/upgrade-notes.md      # upgrade notes, if any (also printed)
 git diff --cached                                    # review
 git commit                                           # message is prepared
 ```
@@ -66,8 +70,8 @@ bash .devcontainer/update-from-template.sh main https://github.com/<you>/<fork>.
    files, merges `.gitignore` (your lines, plus the template's missing ones under
    `# devcontainer template`). `.devcontainer/VERSION` takes the template's value.
 6. **Reports:** tracked files that are now ignored (check them for secrets, then
-   `git rm --cached <file>`), and the conflicts left to you. git's own merge report is not shown,
-   because it lists conflicts the script resolves itself.
+   `git rm --cached <file>`), the [upgrade notes](#upgrade-notes) and the conflicts left to you.
+   git's own merge report is not shown, because it lists conflicts the script resolves itself.
 
 The result is a staged merge (`MERGE_HEAD` set), so `git commit` creates a merge commit with the
 template as second parent, and `git merge --abort` returns to where you were.
@@ -140,6 +144,21 @@ Your own `README.md` and `.claude/` are kept, as on updates.
 This is a real merge, so the template's commits become part of your history (`git log --first-parent`
 hides them). In return, later updates have a common ancestor and merge normally, with the plain
 `bash .devcontainer/update-from-template.sh`.
+
+## Upgrade notes
+
+[upgrade-notes.md](upgrade-notes.md) has one section per release that changes how the template is
+used (and `## Unreleased` on the template's branches). Each entry says what changes for you, how
+to get the old behaviour back (or that there is no way back), and the security reason. The update
+prints the sections after your old version up to the new one, read from the template version it
+merges (nothing from it runs; control characters are removed), and keeps them in
+`.devcontainer/.generated/upgrade-notes.md` until the next update. A branch ref also shows
+`## Unreleased`, every time you update from it. Not with `--adopt`: read the file instead.
+
+**Limits:** updates run by a script from template 0.1.8 or older print no notes (the running script is the
+one you have, not the new one): after such an update, read the sections above your old version in
+[upgrade-notes.md](upgrade-notes.md), which the update brings along. If `.devcontainer/VERSION`
+isn't a version (`X.Y.Z`), the update says so and prints none.
 
 ## Problems
 

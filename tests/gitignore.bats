@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # The template's .gitignore, checked with git check-ignore in a scratch repo: venv dirs and the uv
-# toolchain's .venv-<worktree>.ct symlinks (post-start.sh) are ignored at any depth; .claude/private/
+# toolchain's .venv-<worktree>.ct symlinks (post-start.sh) and __pycache__/ are ignored at any depth; .claude/private/
 # is ignored, the public .claude/ tier is not; LaTeX build artefacts are, sources and logs aren't.
 
 load helpers
@@ -35,6 +35,19 @@ ignored() {
     ignored .venv
     ignored .venv/bin/python
     ignored sub/pkg/.venv
+}
+
+@test "__pycache__ dirs are ignored at any depth; .py sources and a file named like it are not" {
+    mkdir -p "$R/__pycache__" "$R/sub/pkg/__pycache__"
+    touch "$R/__pycache__/m.cpython-312.pyc" "$R/sub/pkg/__pycache__/m.cpython-312.pyc" "$R/sub/pkg/m.py" "$R/sub/__pycache__.txt"
+    ignored __pycache__/m.cpython-312.pyc
+    ignored sub/pkg/__pycache__/m.cpython-312.pyc
+    for p in sub/pkg/m.py sub/__pycache__.txt; do
+        if ignored "$p"; then
+            echo "unexpectedly ignored: $p" >&2
+            return 1
+        fi
+    done
 }
 
 @test "negative control: similar names stay visible" {

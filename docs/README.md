@@ -28,7 +28,7 @@ user-facing guides that stay in every derived repo start at [.devcontainer/READM
 ├── latex/                       latex toolchain + LaTeX Workshop
 ├── template-dev/                template repo only: base + test/lint tools (removed by cleanup)
 ├── template-complete-dev/       template repo only: template-dev + all toolchains (removed by cleanup)
-├── .generated/                  gitignored, written by initialize.sh (host, protect, resolved)
+├── .generated/                  gitignored, written by initialize.sh (host, protect, resolved) and the update (upgrade notes)
 ├── allowed-nested-git.txt       optional: nested repos to allow (and protect)
 ├── mask-patterns.txt            optional: project mask additions/exceptions
 ├── compose.project.yml          project compose file: mounts, services, resources (project-owned)
@@ -44,6 +44,7 @@ user-facing guides that stay in every derived repo start at [.devcontainer/READM
     ├── initialize.sh            host-side, before every start
     ├── host-override.sh         host detection → .generated/compose.host.yml
     ├── claude-hooks.sh          agent worktrees on: worktree hooks → .claude/settings.local.json
+    ├── pycache-check.sh         warns if host PYTHONPYCACHEPREFIX is unset (workspace __pycache__/)
     ├── protect-paths.sh         read-only binds + secret masks → .generated/compose.protect.yml
     ├── mask-patterns.txt        regexes of files hidden from the container
     ├── claude-settings.default.json  default .claude/settings.json: deny rules for secret files

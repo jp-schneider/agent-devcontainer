@@ -77,7 +77,11 @@ derived repo:
    `.devcontainer/VERSION` always takes the template's value (it would otherwise conflict on the
    first, unrelated merge). `.devcontainer/LICENSE` is always the template's root `LICENSE`.
    A conflicted `.gitignore` is resolved as ours plus the template's missing lines.
-5. Leaves the merge staged and lists remaining conflicts. The user reviews and commits.
+5. Prints the **upgrade notes** (except with `--adopt`): the sections of the target's
+   `.devcontainer/docs/upgrade-notes.md` for versions in (old, new], plus `## Unreleased` from a
+   branch, as data (control characters stripped; nothing from the target runs), also written to
+   `.devcontainer/.generated/upgrade-notes.md`. `prepare.sh` dates `## Unreleased` at release.
+6. Leaves the merge staged and lists remaining conflicts. The user reviews and commits.
 
 **Why not re-run the cleanup after a merge?** An earlier design did that ("self-healing"). It
 would overwrite the derived repo's customized `CLAUDE.md` and `README.md` and delete its own plans.

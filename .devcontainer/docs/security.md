@@ -11,6 +11,30 @@ The agent can't modify files that the host later executes or trusts. These are m
 - git hooks/config/modules/worktrees, and `commondir` (a read-only placeholder `.`)
 - `.claude/settings*.json`, `.mcp.json`
 - `.vscode/`
+- Python venvs in the workspace (any directory with a `pyvenv.cfg`: `.venv`, `venv`, `.tox/*`, …).
+  You run them on the host, and they are gitignored, so a change wouldn't show in `git diff`.
+  Missing `.venv` directories at the workspace root and next to every `pyproject.toml` get an
+  empty read-only placeholder, so the agent can't create one there either. Create your host venv
+  in it as usual (`uv sync`, `python -m venv .venv`). The uv toolchain's container venvs
+  (`.venv-<worktree>.ct`) are unaffected. A `.venv` that is a symlink stays writable (the start
+  prints a warning); use a directory.
+- `node_modules` in the workspace, for the same reason (`npm test`, `npx` and build scripts run
+  its code on the host). Missing ones next to every `package.json` get an empty read-only
+  placeholder; run `npm install` on the host as usual. With the node toolchain, the container uses
+  its own `node_modules` volumes and never sees the host's, so nothing changes there; only package
+  directories the toolchain skips are read-only. A `node_modules` symlink stays writable (warning).
+- Python bytecode caches (`__pycache__/`): Python on the host loads a cached `.pyc` instead of the
+  `.py` when the cache matches the source's timestamp and size, so the agent could hide code there
+  that `git diff` doesn't show. Every `__pycache__` is read-only, and every directory with a `.py`
+  file gets an empty read-only one. Container Python keeps its caches outside the workspace
+  (`PYTHONPYCACHEPREFIX`). **Cost:** these directories, and the ones above them, can't be renamed,
+  moved or deleted inside the container ("Device or resource busy"); do that on the host.
+  **Set `PYTHONPYCACHEPREFIX` on your host too**, outside the workspace (e.g.
+  `$HOME/.cache/pycache`): host Python then ignores the workspace's caches entirely. Every start
+  warns until it is set and prints the command for your shell; `DEVCONTAINER_PYCACHE_WARN=0` in
+  `.env` turns the warning off. Once it is set, `DEVCONTAINER_PYCACHE_MOUNTS=0` in `.env` drops the
+  read-only `__pycache__` directories and their cost; host Python processes that don't get the
+  variable (`sudo`, cron, `env -i`, Python < 3.8) are then unprotected, so the default keeps them.
 
 The directories holding them (`.git/`, `.claude/`, submodules, allowlisted nested repos and the
 directories above those) can't be renamed or moved, so the protection can't be moved aside.
@@ -122,6 +146,16 @@ Known gaps, roughly by importance:
      git-aware shell prompt. `.vscode/settings.json` turns off VS Code's automatic repository
      detection, but that doesn't cover prompts or other IDEs. Avoid host-side git in the
      workspace between an agent session and the next start.
+   - A venv the agent creates during a session under another name or in another directory
+     (`venv/`, `env/`, `tools/.venv/`) is writable until the next start and may already contain
+     its code. Host tools may pick it up (VS Code's Python extension discovers venvs in the
+     workspace). Use only venvs you created on the host. Likewise a `node_modules` in a package
+     directory the agent creates during a session, and a `__pycache__` in a directory with Python
+     code it creates (set `PYTHONPYCACHEPREFIX` on the host, see above).
+   - Python also imports a `.pyc` placed directly next to your code (`json.pyc` in a script's
+     directory shadows the standard library), with or without `PYTHONPYCACHEPREFIX`. It shows as
+     an untracked file in `git status` unless your `.gitignore` ignores `*.pyc`. Python before 3.8
+     ignores `PYTHONPYCACHEPREFIX`.
 7. **Your additions are outside the protections.**
    - **Extra mounts:** masking and the nested-repo check don't apply to them.
    - **Dev Container Features:** they run as root at build time and can enable `privileged`

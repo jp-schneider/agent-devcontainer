@@ -589,6 +589,238 @@ ro /b -> /x"
     [ ! -e "$WS/$OUT" ]
 }
 
+# --- H: Python venvs (host runs bin/, *.pth, sitecustomize.py)
+
+# mkvenv <dir>: a minimal venv as the scan sees it (a pyvenv.cfg), with a site-packages
+mkvenv() {
+    mkdir -p "$1/lib/python3.12/site-packages" "$1/bin"
+    printf 'home = /usr/bin\nversion = 3.12.0\n' > "$1/pyvenv.cfg"
+}
+
+@test "venvs: existing ones read-only under any name and depth, the source must exist" {
+    for v in .venv venv pkg/.venv .tox/py312 sub/.nox/tests; do mkvenv "$WS/$v"; done
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    for v in .venv venv pkg/.venv .tox/py312 sub/.nox/tests; do
+        has_mount "ro $WS/$v -> /app/$v"
+    done
+    # every venv bind has create_host_path: false (no empty host dir if it vanished after the scan)
+    [ "$(grep -c 'create_host_path: false' "$OUT")" -eq "$(grep -c -e "-> /app/.*venv" -e '-> /app/.*\.tox/' -e '-> /app/.*\.nox/' <<< "$MOUNTS")" ]
+    no_duplicate_targets
+}
+
+@test "venvs: .venv placeholder at the root and next to every pyproject.toml, read-only" {
+    mkdir -p "$WS/libs/a" "$WS/docs"
+    touch "$WS/libs/a/pyproject.toml" "$WS/pyproject.toml"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    for d in .venv libs/a/.venv; do
+        [ -d "$WS/$d" ]
+        [ -z "$(ls -A "$WS/$d")" ]
+        has_mount "ro $WS/$d -> /app/$d"
+    done
+    [ ! -e "$WS/docs/.venv" ]
+    [ ! -e "$WS/libs/.venv" ]
+    # parents of the nested one are pinned, so the agent can't move libs/a away and plant a new one
+    has_mount "rw $WS/libs/a -> /app/libs/a"
+    has_mount "rw $WS/libs -> /app/libs"
+    no_duplicate_targets
+}
+
+@test "venvs: no placeholder inside a venv, node_modules or .git; a pyproject dir's real venv kept" {
+    mkdir -p "$WS/web/node_modules/p" "$WS/app"
+    touch "$WS/web/node_modules/p/pyproject.toml" "$WS/app/pyproject.toml" "$G/pyproject.toml"
+    mkvenv "$WS/app/.venv"
+    touch "$WS/app/.venv/lib/python3.12/site-packages/pyproject.toml"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    [ ! -e "$WS/web/node_modules/p/.venv" ]
+    [ ! -e "$G/.venv" ]
+    [ ! -e "$WS/app/.venv/lib/python3.12/site-packages/.venv" ]
+    [ -f "$WS/app/.venv/pyvenv.cfg" ]
+    has_mount "ro $WS/app/.venv -> /app/app/.venv"
+    not_grep -e 'node_modules/p/.venv' -e 'site-packages' <<< "$MOUNTS"
+    no_duplicate_targets
+}
+
+@test "venvs: a placeholder from an earlier start (or any non-venv .venv) is bound once" {
+    mkdir "$WS/.venv"
+    protect "$WS"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    has_mount "ro $WS/.venv -> /app/.venv"
+    no_duplicate_targets
+}
+
+@test "venvs: symlinks aren't followed; a .venv symlink warns and isn't bound" {
+    mkvenv "$WORK/elsewhere"
+    ln -s "$WORK/elsewhere" "$WS/.venv"
+    ln -s "$WORK/elsewhere" "$WS/.venv-t.ct" # the uv toolchain's link into its volume
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "WARNING .venv is a symlink and stays writable by the agent"
+    [ -L "$WS/.venv" ]
+    not_grep -e '/app/.venv' -e 'elsewhere' <<< "$MOUNTS"
+}
+
+@test "venvs: a venv at the workspace root warns and doesn't make /app read-only" {
+    printf 'home = /usr/bin\n' > "$WS/pyvenv.cfg"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "WARNING the workspace root is a venv"
+    not_grep -- '-> /app$' <<< "$MOUNTS"
+}
+
+# --- I: node_modules (host runs .bin/*, package code)
+
+@test "node_modules: existing ones read-only (outermost only), placeholders next to package.json" {
+    mkdir -p "$WS/node_modules/a/node_modules/b" "$WS/web/app" "$WS/tools/node_modules/.bin" "$WS/docs"
+    touch "$WS/package.json" "$WS/web/app/package.json" "$WS/node_modules/a/package.json"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    for m in node_modules tools/node_modules web/app/node_modules; do
+        has_mount "ro $WS/$m -> /app/$m"
+    done
+    [ -d "$WS/web/app/node_modules" ]
+    [ -z "$(ls -A "$WS/web/app/node_modules")" ]
+    not_grep -e 'node_modules/a' <<< "$MOUNTS"
+    [ ! -e "$WS/docs/node_modules" ]
+    [ ! -e "$WS/node_modules/a/node_modules/node_modules" ]
+    has_mount "rw $WS/web/app -> /app/web/app" # pinned parents
+    [ "$(grep -c 'create_host_path: false' "$OUT")" -ge 3 ]
+    no_duplicate_targets
+}
+
+@test "node_modules: the node toolchain's volume targets (mountpoints.txt) are not bound" {
+    mkdir -p "$WS/web" "$WS/.devcontainer/.generated" "$WS/.hidden"
+    touch "$WS/web/package.json" "$WS/.hidden/package.json"
+    printf '/app/web/node_modules\n' > "$WS/.devcontainer/.generated/mountpoints.txt"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    not_grep -e '-> /app/web/node_modules$' <<< "$MOUNTS"
+    # a package dir the toolchain skips (hidden) is protected instead
+    has_mount "ro $WS/.hidden/node_modules -> /app/.hidden/node_modules"
+}
+
+@test "node_modules: none inside venvs; a symlink warns and isn't bound" {
+    mkvenv "$WS/.venv"
+    mkdir -p "$WS/.venv/share/ext/node_modules" "$WORK/elsewhere"
+    touch "$WS/.venv/share/ext/package.json" "$WS/package.json"
+    ln -s "$WORK/elsewhere" "$WS/node_modules"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "WARNING node_modules is a symlink and stays writable by the agent"
+    not_grep -e 'share/ext' -e '-> /app/node_modules$' <<< "$MOUNTS"
+    no_duplicate_targets
+}
+
+# --- I2: pins inside read-only mounts
+
+# Placeholders inside an already read-only dir must not pin its subdirs: a writable self-bind there
+# would make part of .devcontainer/ (the trust anchor) or .vscode/ writable
+plant_in_ro() {
+    for d in .devcontainer/shared/x .vscode/sub sub/.devcontainer/y; do
+        mkdir -p "$WS/$d"
+        touch "$WS/$d/m.py" "$WS/$d/pyproject.toml" "$WS/$d/package.json"
+    done
+}
+
+@test "pins: placeholders inside read-only dirs (.devcontainer, .vscode, a submodule's .devcontainer) pin nothing there" {
+    plant_in_ro
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    not_grep -e '^rw .* -> /app/\.devcontainer' -e '^rw .* -> /app/\.vscode' -e '^rw .* -> /app/sub/\.devcontainer' <<< "$MOUNTS"
+    has_mount "ro $WS/.devcontainer/shared/x/__pycache__ -> /app/.devcontainer/shared/x/__pycache__"
+    has_mount "ro $WS/.vscode/sub/node_modules -> /app/.vscode/sub/node_modules"
+    has_mount "ro $WS/sub/.devcontainer/y/.venv -> /app/sub/.devcontainer/y/.venv"
+    has_mount "rw $WS/sub -> /app/sub" # still pinned: it isn't inside a read-only mount
+    no_duplicate_targets
+}
+
+@test "pins: with DEVCONTAINER_EDITABLE_BY_AGENT=1 .devcontainer is writable anyway; its subdirs pinned, .vscode not" {
+    plant_in_ro
+    echo "DEVCONTAINER_EDITABLE_BY_AGENT=1" >> "$WS/.env"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    has_mount "rw $WS/.devcontainer/shared/x -> /app/.devcontainer/shared/x"
+    not_grep -e '^rw .* -> /app/\.vscode' -e '^rw .* -> /app/sub/\.devcontainer' <<< "$MOUNTS"
+    no_duplicate_targets
+}
+
+# --- J: __pycache__ (host Python loads a .pyc whose header matches the source)
+
+@test "__pycache__: existing ones read-only, placeholders next to every .py, the source must exist" {
+    mkdir -p "$WS/pkg/sub/__pycache__" "$WS/docs" "$WS/old/__pycache__"
+    touch "$WS/run.py" "$WS/pkg/__init__.py" "$WS/pkg/sub/m.py" "$WS/docs/notes.md"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    for p in __pycache__ pkg/__pycache__ pkg/sub/__pycache__ old/__pycache__; do
+        has_mount "ro $WS/$p -> /app/$p"
+    done
+    [ -d "$WS/pkg/__pycache__" ]
+    [ -z "$(ls -A "$WS/pkg/__pycache__")" ]
+    [ ! -e "$WS/docs/__pycache__" ]
+    has_mount "rw $WS/pkg/sub -> /app/pkg/sub" # pinned parents
+    [ "$(grep -c 'create_host_path: false' "$OUT")" -ge 4 ]
+    no_duplicate_targets
+}
+
+@test "__pycache__: not inside venvs, node_modules or .git; a symlink warns and isn't bound" {
+    mkvenv "$WS/.venv"
+    mkdir -p "$WS/.venv/lib/python3.12/site-packages/p/__pycache__" "$WS/web/node_modules/x" "$WORK/elsewhere" "$WS/lib"
+    touch "$WS/.venv/lib/python3.12/site-packages/p/m.py" "$WS/web/node_modules/x/gyp.py" "$G/hooks/h.py" "$WS/lib/m.py"
+    ln -s "$WORK/elsewhere" "$WS/lib/__pycache__"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    output_has "WARNING lib/__pycache__ is a symlink and stays writable by the agent"
+    not_grep -e 'site-packages' -e 'node_modules/x' -e 'hooks/__pycache__' -e 'lib/__pycache__' <<< "$MOUNTS"
+    [ ! -e "$WS/.venv/lib/python3.12/site-packages/p/__pycache__/x" ]
+    [ ! -e "$WS/web/node_modules/x/__pycache__" ]
+    [ ! -e "$G/hooks/__pycache__" ]
+    no_duplicate_targets
+}
+
+@test "__pycache__ opt-out: DEVCONTAINER_PYCACHE_MOUNTS=0 with the host prefix outside: no binds, no placeholders" {
+    mkdir -p "$WS/pkg/__pycache__" "$WS/lib"
+    touch "$WS/pkg/m.py" "$WS/lib/n.py"
+    echo "DEVCONTAINER_PYCACHE_MOUNTS=0" >> "$WS/.env"
+    protect "$WS" PYTHONPYCACHEPREFIX="$WORK/pycache"
+    [ "$status" -eq 0 ]
+    output_has "__pycache__ directories stay writable (DEVCONTAINER_PYCACHE_MOUNTS=0"
+    not_grep -e '__pycache__' <<< "$MOUNTS"
+    [ ! -e "$WS/lib/__pycache__" ]
+    not_grep -e '-> /app/pkg$' -e '-> /app/lib$' <<< "$MOUNTS" # nothing pinned for them
+}
+
+@test "__pycache__ opt-out: ignored with a warning while the host prefix is unset, relative or inside the workspace" {
+    touch "$WS/m.py"
+    echo "DEVCONTAINER_PYCACHE_MOUNTS=0" >> "$WS/.env"
+    for v in "" ".pyc-cache" "$WS/.cache/pycache"; do
+        protect "$WS" PYTHONPYCACHEPREFIX="$v"
+        [ "$status" -eq 0 ]
+        output_has "WARNING DEVCONTAINER_PYCACHE_MOUNTS=0 ignored"
+        has_mount "ro $WS/__pycache__ -> /app/__pycache__"
+    done
+}
+
+@test "__pycache__ opt-out: only the exact line counts; default with the prefix set is still read-only" {
+    touch "$WS/m.py"
+    for v in "" "DEVCONTAINER_PYCACHE_MOUNTS=1" "# DEVCONTAINER_PYCACHE_MOUNTS=0" "DEVCONTAINER_PYCACHE_MOUNTS=00"; do
+        [ -z "$v" ] || echo "$v" >> "$WS/.env"
+        protect "$WS" PYTHONPYCACHEPREFIX="$WORK/pycache"
+        has_mount "ro $WS/__pycache__ -> /app/__pycache__"
+        not_grep -e 'stay writable' <<< "$output"
+    done
+}
+
+@test "__pycache__: a name with spaces and quotes is bound and quoted" {
+    mkdir -p "$WS/my dir's code"
+    touch "$WS/my dir's code/m.py"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    has_mount "ro $WS/my dir's code/__pycache__ -> /app/my dir's code/__pycache__"
+}
+
 # --- Negative control
 
 # --- E: pins (directories above read-only mounts can't be renamed)

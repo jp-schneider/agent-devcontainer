@@ -9,6 +9,73 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 
 ## [Unreleased]
 
+**Updating from 0.1.8 or older:** this release changes how the workspace behaves in the container
+(read-only host venvs, `node_modules` and `__pycache__`; Python directories can't be renamed
+there) and adds a start warning. Your current update script doesn't show upgrade notes yet: read
+the `Unreleased` section of `.devcontainer/docs/upgrade-notes.md`, which arrives with the merge.
+
+### Security
+- **Host venvs in the workspace were writable by the agent.** A venv created on the host inside
+  the workspace (`.venv/`, `venv/`, `.tox/*`, …) could be changed from the container (`bin/activate`,
+  console scripts, a `*.pth` file that runs on every interpreter start); the next use on the host
+  ran that code, and since venvs are gitignored, `git diff` didn't show it. `protect-paths.sh` now
+  mounts every directory with a `pyvenv.cfg` read-only (`create_host_path: false`), and creates an
+  empty read-only `.venv/` placeholder at the workspace root and next to every `pyproject.toml`
+  where none exists, so the agent can't plant one under the default name either. Create your host
+  venv in the placeholder as usual. Not covered: venvs the agent creates during a session under
+  other names, and a `.venv` that is a symlink (the start warns); see
+  [.devcontainer/docs/security.md](.devcontainer/docs/security.md).
+- **Host `node_modules` in the workspace were writable by the agent** (same problem: `npm test`,
+  `npx` and build scripts run its code on the host). Without the node toolchain, or in package
+  directories it skips, every `node_modules` is now read-only, and a missing one next to every
+  `package.json` becomes an empty read-only placeholder; `npm install` on the host fills it. The
+  node toolchain's own volumes are unchanged (they already hid the host copy). Protection mounts
+  inside a read-only directory (e.g. a `.venv` or `node_modules` placeholder under
+  `.devcontainer/`) don't make the directories above them writable.
+- **Python bytecode caches in the workspace were writable by the agent.** Host Python loads a
+  `__pycache__/*.pyc` instead of the `.py` when it matches the source's timestamp and size, so
+  agent bytecode could run on the host with no change visible in `git diff`. Every `__pycache__`
+  is now read-only, and every directory with a `.py` file gets an empty read-only one; container
+  Python keeps its caches in `~/.cache/pycache` (`PYTHONPYCACHEPREFIX`). **Cost:** Python source
+  directories can't be renamed, moved or deleted inside the container; do that on the host.
+  Every start now warns when `PYTHONPYCACHEPREFIX` isn't set on the host (or points into the
+  workspace) and prints the command for your shell; set it, so host Python (3.8+) ignores the
+  workspace's caches (opt out of the warning with `DEVCONTAINER_PYCACHE_WARN=0` in `.env`). Once
+  it is set, `DEVCONTAINER_PYCACHE_MOUNTS=0` in `.env` drops the read-only `__pycache__`
+  directories and their cost (ignored, with a warning, while the host variable isn't set). Not
+  covered: a `.pyc` placed directly next to the code; see `.devcontainer/docs/security.md`.
+  `.gitignore` now ignores `__pycache__/`.
+
+### Added
+- **Upgrade notes shown on update.** New `.devcontainer/docs/upgrade-notes.md`: per release, what
+  changes in use, how to get the old behaviour back (or that there is none) and the security
+  reason. `update-from-template.sh` prints the sections after your old version up to the new one
+  (plus `## Unreleased` from a branch), read as data from the merged template version with control
+  characters removed, and keeps them in `.devcontainer/.generated/upgrade-notes.md`.
+  `prepare.sh` dates the `## Unreleased` section and commits it with the release, and warns when
+  a release has Changed, Removed or Security entries but no notes. Updates run by an older script
+  print none: read the file after merging. See `.devcontainer/docs/updating.md#upgrade-notes`.
+- **`.env.example` and `container.env.example`:** every setting for `.env` (all `DEVCONTAINER_*`
+  switches) and for `container.env`, with a description, the default and, where a switch lowers a
+  protection, the security note. Reference only: every line is commented out and shows the
+  default, and nothing copies them (a copied default would stay fixed when a later version
+  changes it). A test keeps them complete and checks that the values shown are the defaults.
+- **Test summary.** `tests/run.sh` ends with the counts (run, passed, failed, skipped) and the
+  failing tests with their file, read from bats' JUnit report by `tests/summary.py` (standard
+  library only). The bats output is unchanged and the exit status is bats's. Pytest's `--junitxml`
+  reports can be summarised the same way later.
+- **Agent worktrees: submodules.** In a clone, each submodule initialized in the workspace is now a
+  symlink to the workspace's checkout of it (skip-worktree on the gitlink, so `commit -a` can't
+  replace the submodule with the link), so uv path sources into submodules work without a checkout.
+  New `agent-worktree submodules [<path>…]` replaces a link by an isolated checkout, offline from
+  the workspace's repository of it, nested submodules included; `AGENT_WORKTREE_SUBMODULES` in
+  `container.env` does that at creation. It refuses unless that repository is writable
+  (`DEVCONTAINER_GIT_SUBMODULES_WRITABLE=1`), before any work exists, so work can't get stuck in a
+  clone. `push` pushes checked-out submodules first (branch `worktree-<name>` in their repository,
+  same guard) and checks everything before writing; it refuses when the clone records a submodule
+  commit the workspace won't have. `remove`/`prune`/`list` count work in checked-out submodules.
+  See `.devcontainer/docs/customizing.md#how-do-agents-work-in-parallel-worktrees`.
+
 ### Changed
 - **Agent worktrees: the hooks are registered automatically.** With
   `DEVCONTAINER_AGENT_WORKTREES=1`, `initialize.sh` (new `shared/claude-hooks.sh`) adds Claude
@@ -22,6 +89,16 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 - **Agent rules:** when no worktree can be made, the agent stops and asks instead of switching
   branches in `/app`, and it no longer tries `git worktree add`, which leaves a stray branch behind
   even though it fails.
+
+### Fixed
+- **uv: no more venv links inside venvs.** The uv toolchain's start step linked a venv for every
+  `pyproject.toml` under `/app`, including those inside a real venv directory (e.g. an old host
+  `.venv`, whose installed packages may ship one). That left stray links in `site-packages` and
+  stray directories on the virtualenvs volume. Directories with a `pyvenv.cfg` and `site-packages`
+  are now skipped (and no longer walked at every start). Leftovers stay; remove them by hand.
+- **Docs: switching an existing venv to hardlinks.** A venv from before the uv cache moved to the
+  virtualenvs volume keeps its copied files until `uv sync --reinstall` (a plain `uv sync` changes
+  nothing). See `.devcontainer/docs/configuration.md`.
 
 ## [0.1.8] - 2026-12-02
 

@@ -25,6 +25,9 @@ setup_file() {
     copy_repo "$TMPL"
     # The fixture's own version, so tag and VERSION agree whatever the repo's real version is
     echo "0.1.0" > "$TMPL/.devcontainer/VERSION"
+    # Fixture upgrade notes (not the repo's real ones, which change with every release)
+    printf '# Upgrade notes\n\nIntro.\n\n## 0.1.0 - 2026-10-01\n\n### v1 note\n' \
+        > "$TMPL/.devcontainer/docs/upgrade-notes.md"
     git -c init.defaultBranch=main -C "$TMPL" init -q
     git -C "$TMPL" add -A
     git -C "$TMPL" commit -q -m "template v1"
@@ -69,6 +72,8 @@ setup_file() {
     echo "template license change" >> "$TMPL/LICENSE"
     echo "# new template test" > "$TMPL/tests/new.bats"
     echo "0.2.0" > "$TMPL/.devcontainer/VERSION"
+    printf '# Upgrade notes\n\nIntro.\n\n## 0.2.0 - 2026-10-09\n\n### v2 note\n\n## 0.1.0 - 2026-10-01\n\n### v1 note\n' \
+        > "$TMPL/.devcontainer/docs/upgrade-notes.md"
     git -C "$TMPL" add -A
     git -C "$TMPL" commit -q -m "template v2"
     git -C "$TMPL" tag -a v0.2.0 -m v0.2.0
@@ -213,11 +218,26 @@ teardown_file() {
     tail -n 1 "$WORK/after-merge1/.devcontainer/shared/compose.core.yml" | grep -q 'v2 change'
 }
 
+@test "update 1: upgrade notes of the new version only (not the old one, no intro), also kept in .generated" {
+    grep -qF 'UPGRADE NOTES 0.1.0 -> 0.2.0' "$WORK/update1.log"
+    grep -qx '### v2 note' "$WORK/update1.log"
+    not_grep 'v1 note\|^Intro' "$WORK/update1.log"
+    [ "$(cat "$WORK/after-update1/.devcontainer/.generated/upgrade-notes.md")" = "$(printf '<!-- update-from-template 0.1.0 -> 0.2.0: excerpt of .devcontainer/docs/upgrade-notes.md (relative links resolve there) -->\n\n## 0.2.0 - 2026-10-09\n\n### v2 note')" ]
+    # the notes come last, before the conflict list
+    [ "$(grep -n 'UPGRADE NOTES' "$WORK/update1.log" | cut -d: -f1)" -lt "$(grep -n 'resolve these conflicts' "$WORK/update1.log" | cut -d: -f1)" ]
+}
+
 # --- Update 2: shared history, explicit tag
 
 @test "update 2: explicit tag, version change reported, no conflicts" {
     grep -qF '0.2.0 -> 0.3.0 (ref v0.3.0)' "$WORK/update2.log"
     [ ! -s "$WORK/after-update2.conflicts" ]
+}
+
+@test "update 2: no notes for 0.3.0: said so, no stale .generated copy" {
+    grep -qF 'no upgrade notes for 0.2.0 -> 0.3.0' "$WORK/update2.log"
+    not_grep 'UPGRADE NOTES' "$WORK/update2.log"
+    [ ! -e "$WORK/after-update2/.devcontainer/.generated/upgrade-notes.md" ]
 }
 
 @test "update 2: exactly the template change and VERSION are staged" {
@@ -487,4 +507,51 @@ untouched_in_way() {
     update_in "$C"
     [ "$status" -eq 0 ]
     [ "$(cat "$C/my-notes.txt")" = local ]
+}
+
+# --- Upgrade notes on a branch ref (clone of $DER at "Merge template v0.2.0", VERSION 0.2.0)
+
+# notes_template <dir> <notes text>: clone of $TMPL with branch "next" on v0.3.0, VERSION 0.10.0
+notes_template() {
+    git clone -q "$TMPL" "$1"
+    git -C "$1" checkout -q -b next v0.3.0
+    echo "0.10.0" > "$1/.devcontainer/VERSION"
+    printf '%b' "$2" > "$1/.devcontainer/docs/upgrade-notes.md"
+    git -C "$1" commit -q -am "next"
+}
+
+@test "upgrade notes: numeric version range, Unreleased from a branch, empty sections dropped, control characters stripped, code fences kept whole" {
+    T="$WORK/notes-template"
+    notes_template "$T" '# Upgrade notes\n\nIntro.\n\n## Unreleased\n\n### unreleased note \033[31mred\033[0m\r\n\n```bash\n# a comment\n## not a heading\n```\n\n## 0.10.0 - 2026-11-03\n\n### ten note\n\n## 0.9.0 - 2026-11-02\n\n\n## 0.3.0 - 2026-11-01\n\n### three note\n\n## 0.2.0 - 2026-10-09\n\n### v2 note\n'
+    C="$WORK/notes-clone"
+    git clone -q "$DER" "$C"
+    run bash -c 'cd "$1" && "$2" .devcontainer/update-from-template.sh next "$3"' _ "$C" "$BASH_UNDER_TEST" "$T"
+    [ "$status" -eq 0 ]
+    output_has 'UPGRADE NOTES 0.2.0 -> 0.10.0'
+    expected="$(printf '<!-- update-from-template 0.2.0 -> 0.10.0: excerpt of .devcontainer/docs/upgrade-notes.md (relative links resolve there) -->\n\n## Unreleased\n\n### unreleased note [31mred[0m\n\n```bash\n# a comment\n## not a heading\n```\n\n## 0.10.0 - 2026-11-03\n\n### ten note\n\n## 0.3.0 - 2026-11-01\n\n### three note')"
+    [ "$(cat "$C/.devcontainer/.generated/upgrade-notes.md")" = "$expected" ] \
+        || { diff <(cat "$C/.devcontainer/.generated/upgrade-notes.md") <(printf '%s\n' "$expected") >&2; return 1; }
+    not_grep $'\033\\|\r' <<< "$output"
+    not_grep 'v2 note\|0\.9\.0\|^Intro' <<< "$output"
+}
+
+@test "upgrade notes: a target without the file, an unknown old version" {
+    T="$WORK/notes-none"
+    git clone -q "$TMPL" "$T"
+    git -C "$T" checkout -q -b next v0.3.0
+    git -C "$T" rm -q .devcontainer/docs/upgrade-notes.md
+    git -C "$T" commit -q -m "no notes"
+    C="$WORK/notes-none-clone"
+    git clone -q "$DER" "$C"
+    run bash -c 'cd "$1" && "$2" .devcontainer/update-from-template.sh next "$3"' _ "$C" "$BASH_UNDER_TEST" "$T"
+    [ "$status" -eq 0 ]
+    output_has 'no upgrade notes for 0.2.0 -> 0.3.0'
+
+    C="$WORK/notes-unknown-clone"
+    git clone -q "$DER" "$C"
+    echo "custom" > "$C/.devcontainer/VERSION"
+    git -C "$C" commit -q -am "unknown version"
+    update_in "$C"
+    [ "$status" -eq 0 ]
+    output_has "previous template version 'custom' unknown: read .devcontainer/docs/upgrade-notes.md after the merge"
 }

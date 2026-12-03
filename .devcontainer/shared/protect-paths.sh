@@ -181,9 +181,11 @@ quote() {
 }
 bound=""          # every bind target
 ro_under_app=""   # read-only bind targets in the workspace, except /dev/null masks (see pins below)
-bind() { # <host-source> <container-target> <read_only: true|false>
+bind() { # <host-source> <container-target> <read_only: true|false> [nocreate]
     printf '      - type: bind\n        source: %s\n        target: %s\n        read_only: %s\n' \
         "$(quote "$1")" "$(quote "$2")" "$3" >> "$tmp"
+    # nocreate: fail the start if the source vanished since the scan, instead of an empty host dir
+    [ "${4:-}" = nocreate ] && printf '        bind:\n          create_host_path: false\n' >> "$tmp"
     bound="${bound}$2"$'\n'
     if [ "$3" = true ] && [ "$1" != /dev/null ]; then
         case "$2" in /app/*) ro_under_app="${ro_under_app}$2"$'\n' ;; esac
@@ -282,6 +284,142 @@ while IFS= read -r d; do
     protect_trusted "$d/"
 done <<< "$trees"
 
+# Python venvs: the host runs them (bin/activate, console scripts, *.pth and sitecustomize.py on
+# every interpreter start), and they are gitignored, so a change doesn't show in a diff. Every venv
+# in the workspace (a pyvenv.cfg: venv, virtualenv, uv, tox, nox, …) is read-only. A venv planted
+# during a session can't be prevented under every name, but host tools pick .venv by default: at the
+# root and next to every pyproject.toml outside a venv, a missing .venv becomes an empty read-only
+# placeholder dir. find doesn't follow symlinks (the uv toolchain's .venv-<worktree>.ct links
+# point into its volume); a .venv that is a symlink can't be bound in place and only gets a warning.
+venvs=""      # workspace-relative venv dirs
+py_dirs="."   # the root and pyproject.toml dirs: candidates for a .venv placeholder
+while IFS= read -r f; do
+    f="${f#./}"
+    case "$f" in
+        pyvenv.cfg) echo "protect-paths: WARNING the workspace root is a venv (pyvenv.cfg), not protected" >&2 ;;
+        */pyvenv.cfg) venvs="${venvs}${f%/pyvenv.cfg}"$'\n' ;;
+        */pyproject.toml) py_dirs="${py_dirs}"$'\n'"${f%/pyproject.toml}" ;;
+    esac
+done < <(find . \( -name .git -o -name node_modules \) -prune -o \
+    \( -name pyvenv.cfg -o -name pyproject.toml \) -type f -print 2> /dev/null)
+in_venv() { # <workspace-relative dir>: it is a venv or inside one
+    local v
+    while IFS= read -r v; do
+        [ -n "$v" ] || continue
+        case "$1/" in "$v"/*) return 0 ;; esac
+    done <<< "$venvs"
+    return 1
+}
+while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    in_venv "$d" && continue
+    p="$d/.venv"
+    [ "$d" = . ] && p=.venv
+    if [ -L "$p" ]; then
+        echo "protect-paths: WARNING $p is a symlink and stays writable by the agent (it could point it at its own venv); use a directory" >&2
+        continue
+    fi
+    in_venv "$p" && continue # a real venv, in the list already
+    if [ ! -e "$p" ] && ! mkdir "$p"; then
+        echo "protect-paths: ABORT, can't create the read-only placeholder $p" >&2
+        rm -f "$tmp"
+        exit 1
+    fi
+    venvs="${venvs}${p}"$'\n'
+done <<< "$py_dirs"
+while IFS= read -r v; do
+    [ -n "$v" ] && bind "$ws/$v" "/app/$v" true nocreate
+done <<< "$venvs"
+
+# node_modules: the host runs .bin/* and package code (npm test, npx, build scripts), and it is
+# gitignored too. The node toolchain mounts a volume at each package dir's node_modules (listed in
+# mountpoints.txt next to the output), which hides the host's copy; those are skipped (compose merges
+# mounts by target and this overlay comes last, so a bind would replace the volume). Every other
+# node_modules is read-only (the outermost; nested ones are inside it), and next to every
+# package.json outside node_modules and venvs a missing one becomes an empty read-only placeholder.
+# A node_modules symlink can't be bound in place and only gets a warning.
+toolchain_mounts="$(dirname "$out")/mountpoints.txt"
+nms=""            # workspace-relative node_modules dirs to bind
+pkg_dirs=""       # package.json dirs: candidates for a placeholder
+while IFS= read -r f; do
+    f="${f#./}"
+    case "$f" in
+        package.json) pkg_dirs="${pkg_dirs}."$'\n' ;;
+        */package.json) pkg_dirs="${pkg_dirs}${f%/package.json}"$'\n' ;;
+        *) nms="${nms}${f}"$'\n' ;; # a node_modules dir (-type d: not a symlink)
+    esac
+done < <(find . -name .git -prune -o -name node_modules -type d -prune -print -o \
+    -name package.json -type f -print 2> /dev/null)
+while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    in_venv "$d" && continue
+    p="$d/node_modules"
+    [ "$d" = . ] && p=node_modules
+    if [ -L "$p" ]; then
+        echo "protect-paths: WARNING $p is a symlink and stays writable by the agent (it could point it at its own packages); use a directory" >&2
+        continue
+    fi
+    printf '%s' "$nms" | grep -qxF -- "$p" && continue
+    if [ ! -e "$p" ] && ! mkdir "$p"; then
+        echo "protect-paths: ABORT, can't create the read-only placeholder $p" >&2
+        rm -f "$tmp"
+        exit 1
+    fi
+    nms="${nms}${p}"$'\n'
+done <<< "$pkg_dirs"
+while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    in_venv "$m" && continue # inside a read-only venv already
+    [ -f "$toolchain_mounts" ] && grep -qxF -- "/app/$m" "$toolchain_mounts" && continue
+    bind "$ws/$m" "/app/$m" true nocreate
+done <<< "$nms"
+
+# Bytecode caches: host Python loads <dir>/__pycache__/<module>.cpython-XY.pyc when its header
+# matches the source's mtime and size, so the agent could write one for an unchanged .py, invisible
+# in git diff. Container Python doesn't use them (PYTHONPYCACHEPREFIX in compose.core.yml); on the
+# host, PYTHONPYCACHEPREFIX is the real fix (pycache-check.sh warns). Here: every __pycache__ is
+# read-only, and every directory with a .py file gets an empty read-only one. Venvs (read-only
+# already) and node_modules aren't searched. A __pycache__ symlink only gets a warning.
+# Opt-out DEVCONTAINER_PYCACHE_MOUNTS=0 in .env (host-only): skips all of this, so Python
+# directories can be renamed and deleted in the container again; honoured only while this host's
+# PYTHONPYCACHEPREFIX is set, absolute and outside the workspace (pycache-check.sh --prefix-ok).
+pycache_mounts=1
+if grep -qx 'DEVCONTAINER_PYCACHE_MOUNTS=0' .env 2> /dev/null; then
+    if bash "$(dirname "$defaults_patterns")/pycache-check.sh" --prefix-ok; then
+        pycache_mounts=0
+        echo "protect-paths: __pycache__ directories stay writable (DEVCONTAINER_PYCACHE_MOUNTS=0; host PYTHONPYCACHEPREFIX=$PYTHONPYCACHEPREFIX)." >&2
+    else
+        echo "protect-paths: WARNING DEVCONTAINER_PYCACHE_MOUNTS=0 ignored: this host's PYTHONPYCACHEPREFIX isn't set outside the workspace, so __pycache__ directories stay read-only (see the pycache-check warning)." >&2
+    fi
+fi
+prune=(-name .git -o -name node_modules)
+while IFS= read -r v; do
+    [ -n "$v" ] && prune+=(-o -path "./$v")
+done <<< "$venvs"
+pycaches=""
+while IFS= read -r f; do
+    f="${f#./}"
+    case "$f" in
+        __pycache__ | */__pycache__) pycaches="${pycaches}${f}"$'\n' ;;
+        */*) pycaches="${pycaches}${f%/*}/__pycache__"$'\n' ;;
+        *) pycaches="${pycaches}__pycache__"$'\n' ;;
+    esac
+done < <([ "$pycache_mounts" = 1 ] && find . \( "${prune[@]}" \) -prune -o -name __pycache__ \( -type d -o -type l \) -prune -print -o \
+    -name '*.py' -type f -print 2> /dev/null)
+while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ -L "$p" ]; then
+        echo "protect-paths: WARNING $p is a symlink and stays writable by the agent (it could point it at its own bytecode); use a directory" >&2
+        continue
+    fi
+    if [ ! -e "$p" ] && ! mkdir "$p"; then
+        echo "protect-paths: ABORT, can't create the read-only placeholder $p" >&2
+        rm -f "$tmp"
+        exit 1
+    fi
+    bind "$ws/$p" "/app/$p" true nocreate
+done < <(printf '%s' "$pycaches" | LC_ALL=C sort -u)
+
 # Secrets and host-only files: /dev/null over every file matching mask-patterns.txt
 # (template defaults next to this script + optional project file; "!" lines allow)
 deny="$out.deny"
@@ -373,14 +511,36 @@ done <<< "$pointers"
 # tools. So every directory between /app and a read-only mount becomes a mount point itself
 # (a writable bind onto itself). Masks need none: a moved /dev/null still masks. Docker mounts
 # parents before children. Outside /app (the gitdir at its own path) the parents are root-owned.
+# A directory inside a read-only mount gets no pin: rename there fails anyway (EROFS), and a
+# writable self-bind would make that part of the read-only mount writable (e.g. a placeholder in
+# .devcontainer/shared/x/ must not turn /app/.devcontainer/shared writable).
+# Membership tests on newline-delimited strings, without a subprocess per directory: there can be
+# hundreds of targets (__pycache__ placeholders).
+nl=$'\n'
+ro_set="$nl$ro_under_app"
+taken="$nl$bound"
+in_ro() { # <container dir>: strictly inside a read-only bind target
+    local a="${1%/*}"
+    while [ -n "$a" ] && [ "$a" != /app ]; do
+        case "$ro_set" in *"$nl$a$nl"*) return 0 ;; esac
+        a="${a%/*}"
+    done
+    return 1
+}
 pins=""
 while IFS= read -r t; do
     [ -n "$t" ] || continue
-    d="$(dirname "$t")"
+    d="${t%/*}"
     while [ "$d" != /app ]; do
         case "$d" in /app/*) ;; *) break ;; esac
-        grep -qxF -- "$d" <<< "$pins$bound" || pins="${pins}${d}"$'\n'
-        d="$(dirname "$d")"
+        case "$taken" in
+            *"$nl$d$nl"*) ;;
+            *)
+                in_ro "$d" || pins="${pins}${d}$nl"
+                taken="$taken$d$nl"
+                ;;
+        esac
+        d="${d%/*}"
     done
 done <<< "$ro_under_app"
 while IFS= read -r d; do
