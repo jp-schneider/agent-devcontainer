@@ -61,6 +61,16 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   branches in `/app`, and it no longer tries `git worktree add`, which leaves a stray branch behind
   even though it fails.
 
+### Fixed
+- **uv: no more venv links inside venvs.** The uv toolchain's start step linked a venv for every
+  `pyproject.toml` under `/app`, including those inside a real venv directory (e.g. an old host
+  `.venv`, whose installed packages may ship one). That left stray links in `site-packages` and
+  stray directories on the virtualenvs volume. Directories with a `pyvenv.cfg` and `site-packages`
+  are now skipped (and no longer walked at every start). Leftovers stay; remove them by hand.
+- **Docs: switching an existing venv to hardlinks.** A venv from before the uv cache moved to the
+  virtualenvs volume keeps its copied files until `uv sync --reinstall` (a plain `uv sync` changes
+  nothing). See `.devcontainer/docs/configuration.md`.
+
 ## [0.1.8] - 2026-12-02
 
 ### Security

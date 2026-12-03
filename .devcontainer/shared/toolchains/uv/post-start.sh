@@ -24,8 +24,30 @@ VENV_LINK_NAME="${UV_PROJECT_ENVIRONMENT:-.venv.ct}"
 echo "link-venvs: linking project venvs to $VENVS_ROOT (link name $VENV_LINK_NAME)..."
 mkdir -p "$VENVS_ROOT"
 
-while IFS= read -r -d '' pyproject; do
+# Projects, not packages: a pyproject.toml inside a venv (a dir with pyvenv.cfg, any name, e.g. an
+# old host .venv; installed packages may ship one) is skipped, as in protect-paths.sh. site-packages
+# is pruned by name too, so the walk doesn't cross gigabytes of packages at every start.
+venvs=""
+pyprojects=()
+while IFS= read -r -d '' f; do
+    case "$f" in
+        */pyvenv.cfg) venvs="${venvs}${f%/pyvenv.cfg}/"$'\n' ;;
+        *) pyprojects+=("$f") ;;
+    esac
+done < <(find "$ROOT" \( -name .git -o -name node_modules -o -name site-packages \) -prune -o \
+    \( -name pyvenv.cfg -o -name pyproject.toml \) -type f -print0)
+in_venv() { # <dir>: it is a venv or inside one
+    local v
+    while IFS= read -r v; do
+        [ -n "$v" ] || continue
+        case "$1/" in "$v"*) return 0 ;; esac
+    done <<< "$venvs"
+    return 1
+}
+
+for pyproject in ${pyprojects[@]+"${pyprojects[@]}"}; do
     project_dir="$(dirname "$pyproject")"
+    in_venv "$project_dir" && continue
     rel="${project_dir#"$ROOT"}"
     rel="${rel#/}"
     slug="${rel:-root}"
@@ -42,4 +64,4 @@ while IFS= read -r -d '' pyproject; do
     fi
     ln -s "$target" "$venv_link"
     echo "link-venvs: linked $venv_link -> $target"
-done < <(find "$ROOT" -name pyproject.toml -not -path "*/.git/*" -not -path "*/node_modules/*" -print0)
+done

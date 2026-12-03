@@ -154,7 +154,10 @@ For conda, use Miniforge (conda-forge), not the Anaconda `defaults` channel, whi
   can't cross mounts). An extra venv with the same packages then costs almost no disk. Trade-off:
   patching an installed package in place changes it in every venv that shares it. To undo,
   run `uv cache clean <pkg>` and `uv sync --reinstall-package <pkg>`. Opt out with `UV_LINK_MODE=copy` in
-  `container.env`. Shrink the cache with `uv cache prune`.
+  `container.env`. Shrink the cache with `uv cache prune`. A venv that existed before the cache moved
+  to the volume (template ≤ 0.1.7) keeps its copied files: a plain `uv sync` changes nothing, because
+  everything is already installed. Run `uv sync --reinstall` once (it downloads everything into the
+  cache again) to switch it to hardlinks.
 - **Agent worktrees:** each clone gets its own venvs in `~/.virtualenvs/<worktree>-devcontainer-worktrees/<name>/`
   on the same volume. `agent-worktree remove`/`prune` delete them with the clone.
 - **uv's Python installs:** they're shared across all projects in the external volume

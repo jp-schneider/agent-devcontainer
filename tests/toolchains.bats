@@ -150,6 +150,20 @@ uv_link() { # <root> [<venvs-dir>]
     [ "$(ls "$WORK/venvs" | tr '\n' ' ')" = "libs_a root " ]
 }
 
+@test "uv post-start: pyproject.toml files inside venvs (any name) and site-packages get no link" {
+    R="$WORK/root"
+    mkdir -p "$R/.venv/lib/python3.10/site-packages/pandas" "$R/env/src/pkg" \
+        "$R/x/lib/site-packages/p" "$R/venvish"
+    touch "$R/pyproject.toml" "$R/.venv/pyvenv.cfg" "$R/.venv/lib/python3.10/site-packages/pandas/pyproject.toml" \
+        "$R/env/pyvenv.cfg" "$R/env/src/pkg/pyproject.toml" "$R/x/lib/site-packages/p/pyproject.toml" \
+        "$R/venvish/pyproject.toml"
+    uv_link "$R"
+    [ "$status" -eq 0 ]
+    [ -L "$R/.venv-t.ct" ] && [ -L "$R/venvish/.venv-t.ct" ]
+    [ -z "$(find "$R/.venv" "$R/env" "$R/x" -name .venv-t.ct)" ]
+    [ "$(ls "$WORK/venvs" | tr '\n' ' ')" = "root venvish " ]
+}
+
 @test "uv post-start: an existing link is kept, a real directory is skipped with a warning" {
     R="$WORK/root"
     mkdir -p "$R/a" "$R/b/.venv-t.ct" "$WORK/elsewhere"
