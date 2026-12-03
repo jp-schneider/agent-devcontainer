@@ -286,7 +286,9 @@ apt_list() {
 
 @test "nested engine on with the docker-proxy overlay in the variant: the start aborts" {
     echo "DEVCONTAINER_NESTED_ENGINE=1" > "$WS/.env"
-    sed -i 's|"../shared/compose.core.yml",|&\n    "../shared/compose.docker-proxy.yml",|' "$WS/.devcontainer/base/devcontainer.json"
+    # sed -i.bak: BSD sed (macOS) needs a suffix argument for -i, GNU accepts it too
+    sed -i.bak 's|"../shared/compose.core.yml",|&\n    "../shared/compose.docker-proxy.yml",|' "$WS/.devcontainer/base/devcontainer.json" \
+        && rm "$WS/.devcontainer/base/devcontainer.json.bak"
     grep -q 'compose.docker-proxy.yml' "$WS/.devcontainer/base/devcontainer.json"
     FAKE_DOCKER_RUNTIMES="runc sysbox-runc " init base
     [ "$status" -eq 1 ]
