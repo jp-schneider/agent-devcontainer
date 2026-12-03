@@ -345,7 +345,8 @@ _decide() {
     [ "$(cat "$R/.devcontainer/VERSION")" = "0.1.1" ]
     grep -qxF "## [0.1.1] - 2026-10-21" "$R/CHANGELOG.md"
     [ "$(git -C "$R" log -1 --format=%s)" = "Release v0.1.1" ]
-    [ "$(git -C "$R" show --name-only --format= HEAD | sort | tr '\n' ' ')" = "CHANGELOG.md .devcontainer/VERSION " ]
+    # LC_ALL=C: en_US sorts "CHANGELOG.md" before ".devcontainer/VERSION", C sorts the dot first
+    [ "$(git -C "$R" show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".devcontainer/VERSION CHANGELOG.md " ]
     grep -qxF "prepare: 0.1.0 -> 0.1.1 (patch)" "$WORK/err"
     not_grep WARNING "$WORK/err"
 }
