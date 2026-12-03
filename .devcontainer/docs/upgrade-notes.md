@@ -10,7 +10,7 @@ Each entry has three parts: **What changes for you**, **Old behaviour** (how to 
 that there is no way back) and **Security** (what the change protects against, or what going back
 costs). Newest version first.
 
-## Unreleased
+## 0.1.9 - 2026-12-03
 
 ### Host venvs in the workspace are read-only
 

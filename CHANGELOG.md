@@ -9,6 +9,8 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-03
+
 **Updating from 0.1.8 or older:** this release changes how the workspace behaves in the container
 (read-only host venvs, `node_modules` and `__pycache__`; Python directories can't be renamed
 there) and adds a start warning. Your current update script doesn't show upgrade notes yet: read
