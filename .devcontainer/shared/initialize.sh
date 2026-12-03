@@ -95,6 +95,27 @@ for f in .devcontainer/apt-packages.txt ".devcontainer/$VARIANT/apt-packages.txt
     [ -f "$f" ] && sed 's/#.*//' "$f"
 done | tr -s '[:space:]' '\n' | sed '/^$/d' > .devcontainer/.generated/apt-packages.txt
 
+# Nested container engine (DEVCONTAINER_NESTED_ENGINE=1; host-override.sh writes the service): it
+# needs the sysbox-runc runtime on this host, and it can't be combined with the read-only Docker
+# proxy (both set DOCKER_HOST). Without Sysbox, the start fails here instead of in compose.
+if grep -qx 'DEVCONTAINER_NESTED_ENGINE=1' .env 2> /dev/null; then
+    case "$compose_list" in
+        *shared/compose.docker-proxy.yml*)
+            echo "initialize: ERROR DEVCONTAINER_NESTED_ENGINE=1 and compose.docker-proxy.yml in $VARIANT can't be combined (both set DOCKER_HOST); remove one" >&2
+            exit 1
+            ;;
+    esac
+    runtimes="$(docker info --format '{{range $k, $v := .Runtimes}}{{$k}} {{end}}' 2> /dev/null)"
+    case " $runtimes " in
+        *" sysbox-runc "*) ;;
+        *)
+            echo "initialize: ERROR DEVCONTAINER_NESTED_ENGINE=1 needs the sysbox-runc runtime, which Docker on this host doesn't list (docker info: ${runtimes:-no answer})." >&2
+            echo "initialize: ERROR install Sysbox on the host, or remove the line from .env. See .devcontainer/docs/configuration.md#optional-nested-container-engine" >&2
+            exit 1
+            ;;
+    esac
+    echo "initialize: WARNING nested container engine on (DEVCONTAINER_NESTED_ENGINE=1): the agent can run any container, privileged ones included, inside the Sysbox engine." >&2
+fi
 bash .devcontainer/shared/host-override.sh .devcontainer/.generated/compose.host.yml
 # Agent worktrees on: Claude Code's worktree hooks in .claude/settings.local.json if missing; before
 # protect-paths.sh, which mounts that file read-only

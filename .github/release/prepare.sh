@@ -7,19 +7,32 @@
 # a pull request with it; merging it publishes the release (release.yml).
 # --notes prints the body of an already dated section (what release.yml publishes) and changes
 # nothing.
+# --bump computes the version from .devcontainer/VERSION: patch, minor or major (one step up, the
+# lower parts reset to 0). Everything else is the same.
 # Run from the repo root. Bash 3.2 compatible.
 #
 # Usage: .github/release/prepare.sh <X.Y.Z> [<YYYY-MM-DD>]   (default date: today, UTC)
+#        .github/release/prepare.sh --bump <major|minor|patch> [<YYYY-MM-DD>]
 #        .github/release/prepare.sh --notes <X.Y.Z>
 set -euo pipefail
 
 notes_only=""
+bump=""
 if [ "${1:-}" = "--notes" ]; then
     notes_only=1
     shift
+elif [ "${1:-}" = "--bump" ]; then
+    [ $# -ge 2 ] || { echo "prepare: --bump needs major, minor or patch" >&2; exit 1; }
+    bump="$2"
+    shift 2
 fi
-version="${1:-}"
-date="${2:-$(date -u +%Y-%m-%d)}"
+if [ -n "$bump" ]; then
+    version=""
+    date="${1:-$(date -u +%Y-%m-%d)}"
+else
+    version="${1:-}"
+    date="${2:-$(date -u +%Y-%m-%d)}"
+fi
 changelog=CHANGELOG.md
 upgrade_notes=.devcontainer/docs/upgrade-notes.md
 
@@ -39,6 +52,26 @@ section_body() {
     ' "$changelog" | sed -e '/./,$!d'
 }
 
+if [ -n "$bump" ]; then
+    case "$bump" in
+        major | minor | patch) ;;
+        *) fail "--bump takes major, minor or patch (got '$bump')" ;;
+    esac
+    [ -f .devcontainer/VERSION ] || fail ".devcontainer/VERSION not found (run from the repo root)"
+    current="$(cat .devcontainer/VERSION)"
+    printf '%s\n' "$current" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' \
+        || fail ".devcontainer/VERSION must be X.Y.Z to bump (got '$current')"
+    IFS=. read -r major minor patch < .devcontainer/VERSION
+    case "$bump" in
+        major) version="$((major + 1)).0.0" ;;
+        minor) version="$major.$((minor + 1)).0" ;;
+        patch) version="$major.$minor.$((patch + 1))" ;;
+    esac
+    echo "prepare: $current -> $version ($bump)" >&2
+    if [ "$bump" = major ]; then
+        echo "prepare: WARNING a major bump to $version is a promise of stability; while at 0.x, a minor bump is the usual choice (CONTRIBUTING.md#releases-maintainer)" >&2
+    fi
+fi
 printf '%s\n' "$version" | grep -Eqx '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' \
     || fail "version must be X.Y.Z without a leading v (got '$version')"
 [ -f "$changelog" ] || fail "$changelog not found (run from the repo root)"

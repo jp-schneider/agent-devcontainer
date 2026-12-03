@@ -9,6 +9,8 @@ Repos created from the template can update with `.devcontainer/update-from-templ
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-03
+
 **Updating from 0.1.8 or older:** this release changes how the workspace behaves in the container
 (read-only host venvs, `node_modules` and `__pycache__`; Python directories can't be renamed
 there) and adds a start warning. Your current update script doesn't show upgrade notes yet: read
@@ -47,6 +49,10 @@ the `Unreleased` section of `.devcontainer/docs/upgrade-notes.md`, which arrives
   `.gitignore` now ignores `__pycache__/`.
 
 ### Added
+- **Release bump without typing the version (template maintainer).** `prepare.sh --bump
+  major|minor|patch` computes the next version from `.devcontainer/VERSION` (one step up, the lower
+  parts reset to 0) and then does the same as `prepare.sh X.Y.Z`. `major` warns on stderr. The
+  VS Code task "release: bump version…" asks for the kind from a pick list.
 - **Upgrade notes shown on update.** New `.devcontainer/docs/upgrade-notes.md`: per release, what
   changes in use, how to get the old behaviour back (or that there is none) and the security
   reason. `update-from-template.sh` prints the sections after your old version up to the new one
@@ -75,6 +81,17 @@ the `Unreleased` section of `.devcontainer/docs/upgrade-notes.md`, which arrives
   same guard) and checks everything before writing; it refuses when the clone records a submodule
   commit the workspace won't have. `remove`/`prune`/`list` count work in checked-out submodules.
   See `.devcontainer/docs/customizing.md#how-do-agents-work-in-parallel-worktrees`.
+
+- **Nested container engine (opt-in, needs Sysbox on the host).** With
+  `DEVCONTAINER_NESTED_ENGINE=1` in `.env`, the start adds a `nested-engine` service (`docker:dind`
+  with the `sysbox-runc` runtime, not privileged, no ports, its own data volume, memory and process
+  limits), and the agent gets `docker`, `docker compose` and `docker buildx` against it, never the
+  host's Docker. For setting up and debugging compose stacks with the agent. The workspace isn't
+  mounted into the engine (no bind mounts from `/app`; files go in by `COPY`). The start aborts without `sysbox-runc`
+  on the host, and together with the Docker proxy overlay. `host-override.sh` now writes each
+  compose key once whichever host parts are on. Tested against escape probes on WSL2 with
+  Sysbox CE 0.7.2 (results and probes in the template's `docs/security.md` and `docs/testing.md`).
+  See `.devcontainer/docs/configuration.md#optional-nested-container-engine`.
 
 ### Changed
 - **Agent worktrees: the hooks are registered automatically.** With

@@ -16,6 +16,9 @@ What happens when VS Code ("Reopen in Container") or the devcontainer CLI opens 
    - runs `toolchains/<toolchain>/init-host.sh .devcontainer/shared/.env` for each toolchain, in
      order, if it exists; warns if the toolchain's `compose.yml` isn't in the variant's list. For uv it
      appends `UV_*` and runs `docker volume create claude-code-uv-python-versions`;
+   - with `DEVCONTAINER_NESTED_ENGINE=1`: **aborts the start** unless `docker info` lists the
+     `sysbox-runc` runtime, or if the variant's compose list contains `compose.docker-proxy.yml`
+     (both set `DOCKER_HOST`); otherwise warns that the engine is on;
    - runs `host-override.sh`, which writes `.devcontainer/.generated/compose.host.yml`;
    - runs `claude-hooks.sh`: with `DEVCONTAINER_AGENT_WORKTREES=1`, it adds Claude Code's
      `WorktreeCreate`/`WorktreeRemove` hooks to `.claude/settings.local.json` unless a
@@ -35,7 +38,7 @@ What happens when VS Code ("Reopen in Container") or the devcontainer CLI opens 
    - creates `.claude-docker/.bash_history` and `.claude-docker/.claude.json` for the bind mounts.
 2. **Host: compose.** The CLI merges the files in the variant's `dockerComposeFile` list, builds
    the image if needed, and starts the `claude-code` service (plus `docker-proxy` if that overlay
-   is listed).
+   is listed, and `nested-engine` with `DEVCONTAINER_NESTED_ENGINE=1`).
 3. **Container: `command`.** `sleep infinity`, plus `shared/socket-cleanup.sh` in the background,
    which deletes VS Code's relay sockets every 5 seconds for the container's lifetime (see
    [security.md](security.md)).
@@ -101,7 +104,8 @@ build args that the overlays set:
 | `BASE_IMAGE` | `ubuntu:24.04` | `compose.gpu.yml` → `nvidia/cuda:13.0.3-cudnn-devel-ubuntu24.04` |
 | `IMAGE_VERSION` | `ubuntu24.04` | `compose.gpu.yml` (image label only) |
 | `TOOLCHAINS` | empty | `compose.core.yml`, from `initialize.sh <variant> <toolchain>...` (space-separated, in order) |
-| `DOCKER_CLI` | `0` | `compose.docker-proxy.yml` → `1` (the Docker CLI is useless without the proxy) |
+| `DOCKER_CLI` | `0` | `compose.docker-proxy.yml` and the nested engine (`compose.host.yml`) → `1` (the Docker CLI is useless without either) |
+| `DOCKER_COMPOSE` | `0` | the nested engine (`compose.host.yml`) → `1`: adds the `compose` and `buildx` plugins (only with `DOCKER_CLI=1`) |
 | `USER_UID` / `USER_GID` | `1000` | `compose.core.yml`, from `HOST_UID`/`HOST_GID` |
 
 **Base image resolution:** the Dockerfile default, unless an overlay in the list sets
@@ -149,7 +153,15 @@ in the workspace.
 `.devcontainer/.generated/compose.host.yml`:
 - **WSL2** (the kernel version contains "microsoft" **and** `/usr/lib/wsl` exists): mounts
   `/usr/lib/wsl:ro`, which carries the GPU driver libraries from the Windows NVIDIA driver.
-- **Anything else:** `services: {}`.
+- **Agent worktrees** (`DEVCONTAINER_AGENT_WORKTREES=1`): the `/worktrees` volume and
+  `AGENT_WORKTREES_DIR`.
+- **Nested container engine** (`DEVCONTAINER_NESTED_ENGINE=1`): the `nested-engine` service
+  (`docker:dind` with `runtime: sysbox-runc`, its data volume, memory and pid limits, on the `dev`
+  network, no ports, no `/app`) and, for `claude-code`, `DOCKER_HOST=tcp://nested-engine:2375`, the
+  build args `DOCKER_CLI`/`DOCKER_COMPOSE` and `depends_on`. See [security.md](security.md).
+- **None of these:** `services: {}`.
+- The parts are collected first and each key is written once, so any combination is valid YAML
+  (tested with a loader that rejects duplicate keys).
   - The mount must not be unconditional. On native Linux, Docker would create an empty
     root-owned `/usr/lib/wsl` on the host (`create_host_path: true`). On macOS the path isn't shared.
 
@@ -167,6 +179,7 @@ or `${arr[@]}` on empty arrays under `set -u`.
 | Claude account state, bash history | bind mounts from `.claude-docker/` (gitignored) | per worktree, on host |
 | uv venvs and uv cache | volume `claude-code-<worktree>-virtualenvs`, symlinked from `<project>/.venv-<worktree>.ct`; cache in `.uv-cache/` (`UV_CACHE_DIR`), venvs of agent-worktree clones in `<worktree>-devcontainer-worktrees/<name>/` (one mount, so uv hardlinks) | per worktree |
 | Agent worktrees (opt-in, `DEVCONTAINER_AGENT_WORKTREES=1`) | volume `agent-sandbox-<worktree>-worktrees` at `/worktrees`, one clone of `/app` per Claude Code worktree (`shared/bin/agent-worktree`, declared in `compose.host.yml` by `host-override.sh`) | per worktree, until pruned |
+| Nested engine's images, containers and volumes (opt-in, `DEVCONTAINER_NESTED_ENGINE=1`) | volume `agent-sandbox-<worktree>-engine-data` at `/var/lib/docker` in `nested-engine` | per worktree; survives rebuilds, remove it by hand to reset |
 | uv Python installs | external volume `claude-code-uv-python-versions` | shared by all projects |
 | node_modules (node) | volume `agent-sandbox-<worktree>-nm-<dir>` per package dir, mounted at its `node_modules` | per worktree |
 | Node versions (fnm) | external volume `agent-sandbox-node-fnm` | shared by all projects |

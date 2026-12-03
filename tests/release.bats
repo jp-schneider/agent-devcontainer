@@ -337,3 +337,65 @@ _decide() {
     [ "$status" -eq 0 ]
     [ "$output" = "0.2.0" ]
 }
+
+# --- prepare.sh --bump
+
+@test "bump: patch steps VERSION 0.1.0 to 0.1.1, same changelog and commit as an explicit version" {
+    prepare_split --bump patch 2026-10-21
+    [ "$(cat "$R/.devcontainer/VERSION")" = "0.1.1" ]
+    grep -qxF "## [0.1.1] - 2026-10-21" "$R/CHANGELOG.md"
+    [ "$(git -C "$R" log -1 --format=%s)" = "Release v0.1.1" ]
+    # LC_ALL=C: en_US sorts "CHANGELOG.md" before ".devcontainer/VERSION", C sorts the dot first
+    [ "$(git -C "$R" show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ')" = ".devcontainer/VERSION CHANGELOG.md " ]
+    grep -qxF "prepare: 0.1.0 -> 0.1.1 (patch)" "$WORK/err"
+    not_grep WARNING "$WORK/err"
+}
+
+@test "bump: the step is taken from VERSION, and minor resets the patch part" {
+    echo "0.3.4" > "$R/.devcontainer/VERSION"
+    git -C "$R" commit -q -am "VERSION by hand"
+    prepare_split --bump minor 2026-10-21
+    [ "$(cat "$R/.devcontainer/VERSION")" = "0.4.0" ]
+    grep -qxF "## [0.4.0] - 2026-10-21" "$R/CHANGELOG.md"
+    not_grep WARNING "$WORK/err"
+}
+
+@test "bump: major resets minor and patch, and warns on stderr" {
+    prepare_split --bump major 2026-10-21
+    [ "$(cat "$R/.devcontainer/VERSION")" = "1.0.0" ]
+    grep -qxF "## [1.0.0] - 2026-10-21" "$R/CHANGELOG.md"
+    grep -qF "WARNING a major bump to 1.0.0" "$WORK/err"
+    not_grep WARNING "$WORK/out"
+}
+
+@test "bump: without a date, today (UTC) is used" {
+    prepare_split --bump patch
+    grep -qE '^## \[0\.1\.1\] - [0-9]{4}-[0-9]{2}-[0-9]{2}$' "$R/CHANGELOG.md"
+}
+
+@test "bump: a bad date is refused, files untouched" {
+    prepare --bump patch 21.10.2026
+    [ "$status" -eq 1 ]
+    untouched
+}
+
+@test "bump: refuses an unknown or missing kind, files untouched" {
+    for k in build Patch "" ; do
+        prepare --bump "$k" 2026-10-21
+        [ "$status" -eq 1 ] || { echo "accepted kind: '$k'" >&2; return 1; }
+    done
+    prepare --bump
+    [ "$status" -eq 1 ]
+    untouched
+}
+
+@test "bump: refuses a VERSION that is not X.Y.Z, files untouched" {
+    echo "v0.1" > "$R/.devcontainer/VERSION"
+    git -C "$R" commit -q -am "bad VERSION"
+    before="$(git -C "$R" rev-parse HEAD)"
+    prepare --bump patch 2026-10-21
+    [ "$status" -eq 1 ]
+    cmp -s "$R/CHANGELOG.md" "$WORK/CHANGELOG.orig"
+    [ "$(git -C "$R" rev-parse HEAD)" = "$before" ]
+    [ "$(cat "$R/.devcontainer/VERSION")" = "v0.1" ]
+}

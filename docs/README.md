@@ -42,7 +42,7 @@ user-facing guides that stay in every derived repo start at [.devcontainer/READM
     ├── compose.gpu.yml          overlay: NVIDIA GPU + CUDA base image
     ├── compose.docker-proxy.yml overlay (opt-in): read-only Docker API
     ├── initialize.sh            host-side, before every start
-    ├── host-override.sh         host detection → .generated/compose.host.yml
+    ├── host-override.sh         host detection, opt-in agent worktrees/nested engine → .generated/compose.host.yml
     ├── claude-hooks.sh          agent worktrees on: worktree hooks → .claude/settings.local.json
     ├── pycache-check.sh         warns if host PYTHONPYCACHEPREFIX is unset (workspace __pycache__/)
     ├── protect-paths.sh         read-only binds + secret masks → .generated/compose.protect.yml
@@ -51,6 +51,7 @@ user-facing guides that stay in every derived repo start at [.devcontainer/READM
     ├── resolve-config.sh        docker compose config → .generated/compose.resolved.yml
     ├── devcontainer.md          agent-facing environment notes (imported by CLAUDE.md)
     ├── devcontainer.docker-proxy.md
+    ├── devcontainer.nested-engine.md
     ├── devcontainer.lmstudio.md
     ├── devcontainer.node.md
     ├── devcontainer.latex.md

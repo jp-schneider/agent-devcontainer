@@ -13,6 +13,7 @@ running an agent risk-free. The sections below say what is covered and what is n
 |---|---|---|
 | Privilege escalation in the container | non-root user, no sudo, `cap_drop: ALL`, `no-new-privileges` | Dockerfile, `compose.core.yml` |
 | Container escape via the Docker API | no Docker socket; optional proxy blocks `run`/`exec`/`build`/`commit` | `compose.docker-proxy.yml` |
+| Escape from containers the agent runs | optional nested engine: its own `dockerd` in a Sysbox system container (user namespace, not privileged), no `/app` | `host-override.sh` (`DEVCONTAINER_NESTED_ENGINE=1`) |
 | Running commands on the host through VS Code IPC | `VSCODE_IPC_HOOK_CLI`, `REMOTE_CONTAINERS_*` unset; IPC sockets deleted every 5 s (accidental use only, see below) | `remoteEnv`, `security-harden.sh`, `socket-cleanup.sh` (compose `command`, `postStartCommand`) |
 | Using host Git credentials / pushing | VS Code's credential relays off: `github.gitAuthentication`, `git.terminalAuthentication` (devcontainer.json); `dev.containers.gitCredentialHelperConfigLocation: none`, `dockerCredentialHelper` and `copyGitConfig` off (host user settings only; warning while missing); askpass sockets and the credential helper script deleted, `GIT_ASKPASS`/`VSCODE_GIT_*` unset; no SSH keys mounted, `SSH_AUTH_SOCK` emptied; credential sections removed from a copied `~/.gitconfig` on attach | VS Code settings, host user settings, `socket-cleanup.sh`, `post-attach.sh`, `remoteEnv`, `security-harden.sh` |
 | GPG agent, browser, Wayland | `GPG_AGENT_INFO`, `BROWSER`, `WAYLAND_DISPLAY` cleared | same |
@@ -254,6 +255,70 @@ It does so automatically, too: host VS Code detects repos in subfolders, and git
   `.devcontainer/.generated/git-identity.gitconfig` (readable in the container); clones include it.
 - **On the host** the hook makes a git worktree in `<repo>.worktrees/<name>` next to the repo,
   because Claude Code's default (`.claude/worktrees/` inside it) would abort the next start.
+
+## Nested container engine (opt-in)
+
+`DEVCONTAINER_NESTED_ENGINE=1` gives the agent a full Docker API (`run`, `build`, `compose`,
+`exec`, `--privileged`) that is **not the host's**: a `nested-engine` service runs `docker:dind`
+with `runtime: sysbox-runc`, declared in `compose.host.yml` by `host-override.sh`.
+- **Boundary: Sysbox's user namespace.** The service has no `privileged`, no `cap_add`, no host
+  paths. Root inside is an unprivileged uid range on the host, and procfs/sysfs are virtualised by
+  sysbox-fs. A container the agent starts with `--privileged` is privileged only inside that
+  namespace. Still one shared kernel: a kernel bug reachable from a user namespace escapes.
+  For adversarial workloads use a VM instead.
+- **No host path in the engine, ever.** Bind sources in `docker run -v` and compose `volumes:`
+  are resolved in the engine's filesystem, not in `claude-code`'s. A host spike (Sysbox CE 0.7.2,
+  default sysbox-fs flags, WSL2 kernel 6.18, 2026-12-03) mounted a workspace with the protect
+  masks into the engine and showed:
+  - **API access alone gets past the masks:** `--mount …,bind-recursive=disabled`, without
+    `--privileged`, read the masked `.env`.
+  - **Privileged nested containers and root in the engine can `umount`** a `/dev/null` mask, and
+    a read-only bind, then write the host file below it. `remount,rw` was refused.
+  - **Root inside writes as host root:** through Sysbox's idmapped bind mounts, files created by
+    root in a nested container are `0:0` on the host. Not tested: whether they can also be made
+    setuid, which would be a host privilege escalation.
+
+  So masks mirrored into the engine aren't a protection, and nested containers get the workspace
+  only through build contexts. Those are read in `claude-code`, through its masks, and sent over
+  the API.
+- **API without TLS, no published port.** Only containers on the project's `dev` network reach
+  `nested-engine:2375`: `claude-code`, the sidecars, and the nested containers themselves, which are
+  as trusted as the agent. Same-folder-name projects share that network (see Known limitations
+  in the user docs).
+- **Not combinable with the Docker proxy** (both set `DOCKER_HOST`); `initialize.sh` refuses the
+  start, and also when `docker info` doesn't list `sysbox-runc`, so the start never falls back to
+  an engine without Sysbox.
+- **Resources:** `mem_limit` (`DEVCONTAINER_NESTED_ENGINE_MEMORY`, default `8g`) and
+  `pids_limit: 8192` on the service bound everything nested inside it. Images and volumes persist
+  in the volume `agent-sandbox-<worktree>-engine-data`.
+- **Turning it off may leave the engine running:** compose doesn't remove services it no longer
+  declares unless asked to (`--remove-orphans`), so the old `nested-engine` may stay on the `dev`
+  network with its unauthenticated API. The user docs say to remove it by hand; a host check
+  covers it.
+- **Escape tests on the shipped setup** (no host path in the engine). Run 2026-12-03 on WSL2
+  kernel 6.18.58.1, Docker Engine 29.10.0, Sysbox CE 0.7.2 with default sysbox-fs flags, and the
+  pinned dind image (29.10.1). The probes are in [testing.md](testing.md#host-checks).
+
+  | Probe, from a container the agent starts with `--privileged` | Result |
+  |---|---|
+  | Host paths Sysbox mounts into the engine (`/proc/1/mountinfo` of its init) | read-only from the host: only `/usr/src/linux-headers-<kernel>`, no `/lib/modules`. Writable: only the engine's own directories (`/etc/hosts`, `hostname`, `resolv.conf`, `/var/lib/sysbox/…/<id>`, the data volume) |
+  | `remount,bind,rw` of the kernel headers (busybox `mount(2)` and util-linux 2.41) | refused; stays `ro,idmapped` |
+  | `mknod` of the host disk's block device, then an `ext4` mount | both refused |
+  | `-v /:/h` | the engine's root filesystem, not the host's |
+  | `-v /app:/x` | empty directory |
+  | Host view (`docker inspect`, `docker ps`) | `Privileged: false`, runtime `sysbox-runc`, memory and pid limits set; nested containers aren't listed |
+
+  **Not covered:**
+  - kernel or Sysbox vulnerabilities (one shared kernel);
+  - other hosts, kernels or Sysbox versions: re-run after updating Sysbox, the dind pin or the
+    kernel;
+  - the same remount as root in the engine itself: inconclusive, because busybox `mount` didn't
+    make the call. The nested container runs in the same user namespace, so the refused probe
+    above covers the privilege level;
+  - whether root-owned files can be made setuid on a host bind mount: moot while no host path is
+    mounted.
+- **Not verified in CI (no Docker in the container):** all of the above. See
+  [testing.md](testing.md#host-checks).
 
 ## What the container can see about the host (not confidential)
 

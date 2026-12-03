@@ -56,6 +56,7 @@ fake_docker() {
 echo "docker \$*" >> "$WORK/docker.log"
 [ -n "\${FAKE_DOCKER_FAIL:-}" ] && { echo "fake failure" >&2; exit 1; }
 [ "\$1 \$2" = "compose -f" ] && echo "resolved: ok"
+[ "\$1" = info ] && echo "\${FAKE_DOCKER_RUNTIMES-io.containerd.runc.v2 runc }"
 exit 0
 EOF
     chmod +x "$WORK/bin/docker"

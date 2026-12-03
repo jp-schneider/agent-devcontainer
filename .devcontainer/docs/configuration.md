@@ -64,6 +64,8 @@ only the lines you change; a copied default would stay fixed if a later version 
 | `DEVCONTAINER_GIT_SUBMODULES_WRITABLE=1` | Commits inside submodules, nested ones too: their gitdirs become writable, hooks/config/`modules/`/`worktrees/`/`commondir` stay read-only. See [security.md](security.md#protected-paths). |
 | `DEVCONTAINER_EDITABLE_BY_AGENT=1` | Leaves `.devcontainer/` writable, for developing the template itself. **Removes a protection:** the agent can change what runs on your host at the next start. Don't use it in projects. |
 | `DEVCONTAINER_AGENT_WORKTREES=1` | Agent worktrees in the container: `claude --worktree` and subagents with `isolation: worktree` get their own clone of the workspace in the volume `agent-sandbox-<worktree>-worktrees` at `/worktrees`. Needs a rebuild the first time. See [customizing.md](customizing.md#how-do-agents-work-in-parallel-worktrees). |
+| `DEVCONTAINER_NESTED_ENGINE=1` | A container engine of its own for the agent: `docker`, `docker compose` and `docker buildx` in the container talk to a separate Docker (service `nested-engine`), not to your host's. Needs [Sysbox](#optional-nested-container-engine) on the host, and a rebuild the first time. **Widens access:** the agent can run any container, privileged ones included, inside that engine. |
+| `DEVCONTAINER_NESTED_ENGINE_MEMORY=8g` | Memory limit of the nested engine, for everything running in it. |
 | `DEVCONTAINER_PYCACHE_WARN=0` | Turns off the start warning that the host's `PYTHONPYCACHEPREFIX` isn't set (or points into the workspace). Without it, host Python loads bytecode from the workspace's `__pycache__/`, which the agent can write. Prefer setting the variable: the warning prints the command. See [security.md](security.md#protected-paths). |
 | `DEVCONTAINER_PYCACHE_MOUNTS=0` | Leaves `__pycache__/` directories writable in the container, so Python directories can be renamed, moved and deleted there again. **Takes effect only while `PYTHONPYCACHEPREFIX` on this host is set to an absolute path outside the workspace** (otherwise the start says it ignored the switch). Remaining risk: host Python processes that don't get the variable (`sudo`, cron, `env -i`, tools that filter the environment, Python < 3.8) still load the workspace's caches. See [security.md](security.md#protected-paths). |
 | `DEVCONTAINER_LMSTUDIO_URL=http://<host>:1234` | LM Studio server for the host overlay (default `http://host.docker.internal:1234`). See [customizing.md](customizing.md#how-do-i-use-local-models-lm-studio). |
@@ -84,6 +86,36 @@ Add `"../shared/compose.docker-proxy.yml"` to a variant's `dockerComposeFile` (b
 overlay) to give the agent read-only Docker access (`ps`, `logs`, `inspect`; no `run`/`exec`/`build`).
 It's off by default because `docker inspect` exposes the environment variables of **every**
 container on the host. Never mount `/var/run/docker.sock` directly instead.
+
+### Optional: nested container engine
+
+For setting up and debugging Docker Compose stacks with the agent's help. With
+`DEVCONTAINER_NESTED_ENGINE=1` in `.env`, the start adds a `nested-engine` service: Docker running in
+a [Sysbox](https://github.com/nestybox/sysbox) system container. The agent gets `docker`,
+`docker compose` and `docker buildx`, which talk to that engine. It never talks to your host's
+Docker, and the engine isn't privileged on your host.
+
+- **Host requirement:** Linux with a native Docker Engine and Sysbox CE installed (in WSL2: the
+  distro's Docker Engine with systemd on, not Docker Desktop). Docker Desktop and macOS aren't
+  supported. Without Sysbox the start stops with a message instead of starting a weaker engine.
+- **Not together with** `compose.docker-proxy.yml` in the same variant.
+- **What works:** `build`, `run`, `compose up`, `exec`, logs, privileged containers (privileged
+  only inside the engine). Published ports are reachable at `nested-engine:<port>`, not
+  `localhost`.
+- **Your devcontainer is unchanged:** `/app` is there as always; only the engine doesn't see it.
+- **What doesn't:** bind mounts from the workspace (`-v /app/...:...`, `./src:/src` in a
+  compose file). The engine doesn't see `/app`. Bake files into images (`COPY`; the build context
+  comes from the container) or use named volumes.
+- **Storage:** images, containers and volumes live in the volume `agent-sandbox-<worktree>-engine-data`
+  and survive rebuilds. `docker system prune` in the container frees space; removing the volume
+  on the host resets the engine.
+- **Limits:** `DEVCONTAINER_NESTED_ENGINE_MEMORY` (default `8g`) and 8192 processes for everything
+  in the engine.
+- **Turning it off:** remove the line, then on the host `docker rm -f agent-sandbox-<worktree>-engine`
+  (and `docker volume rm agent-sandbox-<worktree>-engine-data` to drop its data). A container that
+  compose no longer declares may keep running and stay reachable from the agent.
+
+What it protects and what it doesn't: [security.md](security.md#known-limitations).
 
 ### Optional: local model (LM Studio)
 
