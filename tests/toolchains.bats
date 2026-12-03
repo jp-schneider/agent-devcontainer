@@ -159,7 +159,8 @@ uv_link() { # <root> [<venvs-dir>]
         "$R/venvish/pyproject.toml"
     uv_link "$R"
     [ "$status" -eq 0 ]
-    [ -L "$R/.venv-t.ct" ] && [ -L "$R/venvish/.venv-t.ct" ]
+    [ -L "$R/.venv-t.ct" ]
+    [ -L "$R/venvish/.venv-t.ct" ]
     [ -z "$(find "$R/.venv" "$R/env" "$R/x" -name .venv-t.ct)" ]
     [ "$(ls "$WORK/venvs" | tr '\n' ' ')" = "root venvish " ]
 }

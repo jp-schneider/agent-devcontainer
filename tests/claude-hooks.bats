@@ -159,6 +159,7 @@ EOF
     init="$SHARED/initialize.sh"
     hooks_line="$(grep -n 'claude-hooks.sh' "$init" | cut -d: -f1)"
     protect_line="$(grep -n 'protect-paths.sh .devcontainer' "$init" | cut -d: -f1)"
-    [ -n "$hooks_line" ] && [ "$hooks_line" -lt "$protect_line" ]
+    [ -n "$hooks_line" ]
+    [ "$hooks_line" -lt "$protect_line" ]
     grep -q 'claude-hooks.sh || exit 1' "$init"
 }

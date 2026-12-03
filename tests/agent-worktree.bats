@@ -356,7 +356,9 @@ bump() {
     aw create a
     [ "$status" -eq 0 ]
     [ "$(readlink "$WT/a/lib")" = "$APP/lib" ]
-    [ -d "$WT/a/cold" ] && [ ! -L "$WT/a/cold" ] && [ -z "$(ls -A "$WT/a/cold")" ]
+    [ -d "$WT/a/cold" ]
+    [ ! -L "$WT/a/cold" ]
+    [ -z "$(ls -A "$WT/a/cold")" ]
     [ -z "$(git -C "$WT/a" status --porcelain)" ]
     echo y > "$WT/a/f"
     git -C "$WT/a" commit -q -a -m edit
@@ -378,7 +380,9 @@ bump() {
     cd "$WT/a"
     aw submodules
     [ "$status" -eq 0 ]
-    [ ! -L lib ] && [ -e lib/.git ] && [ -e lib/inner/.git ]
+    [ ! -L lib ]
+    [ -e lib/.git ]
+    [ -e lib/inner/.git ]
     [ "$(git -C lib remote get-url origin)" = "$APP/.git/modules/lib" ]
     [ "$(git -C lib rev-parse HEAD)" = "$(git rev-parse HEAD:lib)" ]
     [ "$(git -C lib/inner rev-parse HEAD)" = "$(git -C lib rev-parse HEAD:inner)" ]
@@ -421,7 +425,8 @@ bump() {
     with_submodules
     AGENT_WORKTREE_SUBMODULES=lib aw create a
     [ "$status" -eq 0 ]
-    [ ! -L "$WT/a/lib" ] && [ -e "$WT/a/lib/.git" ]
+    [ ! -L "$WT/a/lib" ]
+    [ -e "$WT/a/lib/.git" ]
     chmod a-w "$APP/.git/modules/lib/refs/heads"
     AGENT_WORKTREE_SUBMODULES=lib aw create b
     [ "$status" -eq 1 ]
