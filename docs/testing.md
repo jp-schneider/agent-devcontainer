@@ -14,6 +14,10 @@ tests/run.sh tests/protect-paths.bats
 BASH_UNDER_TEST=/bin/bash tests/run.sh   # scripts under test with another bash (macOS: 3.2)
 ```
 
+- **Summary:** every run ends with the counts (run, passed, failed, skipped) and the failing tests
+  with their file and first message line, read from bats' JUnit report by `tests/summary.py`
+  (standard library only). The bats output above it is unchanged, and `tests/run.sh` exits with
+  bats' status.
 - **bats-core is a pinned dev dependency:** `tests/run.sh` uses `bats` from `PATH`, otherwise it
   downloads the version pinned in the script into `~/.cache`, outside the workspace, and checks
   the commit SHA.
@@ -35,6 +39,7 @@ BASH_UNDER_TEST=/bin/bash tests/run.sh   # scripts under test with another bash 
 | Suite | Covers |
 |---|---|
 | `protect-paths.bats` | read-only binds (main worktree, linked worktree, submodules, submodule workspace with generated pointer/config, `commondir` placeholder and planted-`commondir` aborts, `DEVCONTAINER_GIT_SUBMODULES_WRITABLE`, allowlisted repos and pointers), allowlist parsing (lenient spellings, comments, CRLF, ignored entries with warnings, unmatched entries), planted-repo aborts with the lines to add, secret masks (defaults, project file, `!` exceptions), awkward paths, `DEVCONTAINER_EDITABLE_BY_AGENT`, Python venvs (any name/depth, `create_host_path: false`, `.venv` placeholders at the root and `pyproject.toml` dirs, none inside venvs/`node_modules`/`.git`, pinned parents, symlink and root-venv warnings), `node_modules` (outermost only, placeholders next to `package.json`, node toolchain volume targets skipped, none inside venvs, symlink warning), `__pycache__` (existing ones, placeholders next to `.py` files, not in venvs/`node_modules`/`.git`, symlink warning, quoting), pins: none inside read-only mounts (`.devcontainer/`, `.vscode/`, a submodule's `.devcontainer/`), `DEVCONTAINER_EDITABLE_BY_AGENT` |
+| `summary.bats` | `tests/summary.py` on JUnit reports (counts, `error` as failed, skipped, several files, missing and unreadable reports exit 2); `tests/run.sh` prints the summary and keeps bats' exit status |
 | `initialize.bats` | full `initialize.sh` on a repo copy with a fake `docker`: generated files, apt lists, `DEVCONTAINER_*` from `.env`, toolchain vs. `base`, the `latex` variant, several toolchains (order, missing-overlay warning, unknown toolchain), compose order, pycache warning and its opt-out |
 | `pycache-check.bats` | `shared/pycache-check.sh`: warning when `PYTHONPYCACHEPREFIX` is unset, relative or inside the workspace (symlinks resolved), silent when outside or without Python files, the command per shell (bash/`.bash_profile`, zsh, fish, other; without `$SHELL` from `getent`, else `dscl`) and that it works when pasted, WSL line, opt-out, always exit 0 |
 | `resolve-config.bats` | compose file list per variant, failure handling |

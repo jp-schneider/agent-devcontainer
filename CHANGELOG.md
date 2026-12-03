@@ -39,6 +39,12 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   covered: a `.pyc` placed directly next to the code; see `.devcontainer/docs/security.md`.
   `.gitignore` now ignores `__pycache__/`.
 
+### Added
+- **Test summary.** `tests/run.sh` ends with the counts (run, passed, failed, skipped) and the
+  failing tests with their file, read from bats' JUnit report by `tests/summary.py` (standard
+  library only). The bats output is unchanged and the exit status is bats's. Pytest's `--junitxml`
+  reports can be summarised the same way later.
+
 ### Changed
 - **Agent worktrees: the hooks are registered automatically.** With
   `DEVCONTAINER_AGENT_WORKTREES=1`, `initialize.sh` (new `shared/claude-hooks.sh`) adds Claude

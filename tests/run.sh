@@ -48,4 +48,14 @@ fi
 
 cd "$root"
 [ $# -gt 0 ] || set -- tests
-exec "$bats" "$@"
+
+# The bats output stays as it is; a JUnit report in a temp dir feeds the summary (tests/summary.py),
+# which is kept separate from bats so pytest's --junitxml can use it too. The exit status is bats's.
+report_dir="$(mktemp -d "${TMPDIR:-/tmp}/devcontainer-tests.XXXXXX")"
+trap 'rm -rf "$report_dir"' EXIT
+status=0
+"$bats" --report-formatter junit --output "$report_dir" "$@" || status=$?
+echo
+python3 "$root/tests/summary.py" "$report_dir/report.xml" ||
+    echo "run.sh: no test summary (bats wrote no report, or python3 is missing)" >&2
+exit "$status"
