@@ -161,20 +161,24 @@ Known gaps, roughly by importance:
    - **Dev Container Features:** they run as root at build time and can enable `privileged`
      mode, capabilities or mounts.
    - **The Docker proxy overlay:** it exposes all host containers via `docker inspect`.
+   - **The nested container engine** (`DEVCONTAINER_NESTED_ENGINE=1`): the agent can run any
+     container, privileged ones included, inside a Sysbox engine. Sysbox's user namespace is the
+     boundary, with one shared kernel; for untrusted workloads use a VM. `/app` isn't available
+     to those containers.
 
    See [customizing.md](customizing.md).
 8. **Claude deny rules are a second line of defence.** They govern Claude's file tools; a shell
    command like `cat .env` on the host is not reliably covered.
 8. **Supply chain.** Base images and the uv/Claude installers are fetched by tag or `curl | sh` at
-   build time; only the Docker proxy image is pinned by digest. fnm is pinned by checksum; the TeX
+   build time; only the Docker proxy and nested engine images are pinned by digest. fnm is pinned by checksum; the TeX
    Live installer is checked against TeX Live's signing key (pinned fingerprint).
 9. **Projects are told apart by folder name only.** The compose project, container, Docker
    network (`<folder>-dev`) and the volumes (Claude config, uv venvs, node_modules) are named after
    the workspace folder's name, not its path. Two checkouts with the same folder name (`~/a/app` and
    `~/b/app`, or two submodules both called `app`) share all of them: starting one replaces the
    other's container, they share the Claude config (including the login) and the venvs, and the
-   sidecars of one (the unauthenticated LM Studio sidecar, the Docker proxy) are reachable from the
-   other. Give every workspace a distinct folder name. Unique names are planned for 0.2.
+   sidecars of one (the unauthenticated LM Studio sidecar, the Docker proxy, the nested container
+   engine's API) are reachable from the other. Give every workspace a distinct folder name. Unique names are planned for 0.2.
    Independently, every container can reach ports published on the host, including those of other
    projects' containers.
 10. **Some volumes are shared across all your projects:** uv's Python installs, node's Node

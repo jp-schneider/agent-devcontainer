@@ -8,6 +8,8 @@ Use container hostnames, NOT localhost:
 None by default: the Docker socket is not mounted and the `docker` CLI is not installed. If the variant enables the
 `compose.docker-proxy.yml` overlay, read-only access is available, see
 `devcontainer.docker-proxy.md`.
+If `DOCKER_HOST` is `tcp://nested-engine:2375`, you have a nested container engine of your own
+(full `docker`, `docker compose`), see `devcontainer.nested-engine.md`.
 
 ## Node
 None by default. If the variant includes the node toolchain (`DEVCONTAINER_TOOLCHAINS` contains

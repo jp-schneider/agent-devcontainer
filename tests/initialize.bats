@@ -256,3 +256,39 @@ apt_list() {
     [ "$status" -ne 0 ]
     output_has "unknown toolchain 'nodee'"
 }
+
+@test "nested engine off: no docker info call, no engine in the host overlay" {
+    init base
+    [ "$status" -eq 0 ]
+    not_grep '^docker info' "$WORK/docker.log"
+    not_grep 'nested-engine' "$GEN/compose.host.yml"
+}
+
+@test "nested engine on with sysbox-runc: start succeeds with a warning, engine in the host overlay" {
+    echo "DEVCONTAINER_NESTED_ENGINE=1" > "$WS/.env"
+    FAKE_DOCKER_RUNTIMES="io.containerd.runc.v2 runc sysbox-runc " init base
+    [ "$status" -eq 0 ]
+    output_has "WARNING nested container engine on"
+    grep -qx '  nested-engine:' "$GEN/compose.host.yml"
+    grep -qx '    runtime: sysbox-runc' "$GEN/compose.host.yml"
+}
+
+@test "nested engine on without sysbox-runc (or no docker answer): the start aborts before compose" {
+    echo "DEVCONTAINER_NESTED_ENGINE=1" > "$WS/.env"
+    for r in "io.containerd.runc.v2 runc " "" "sysbox-runc-old runc "; do
+        rm -f "$GEN/compose.host.yml"
+        FAKE_DOCKER_RUNTIMES="$r" init base
+        [ "$status" -eq 1 ]
+        output_has "needs the sysbox-runc runtime"
+        [ ! -e "$GEN/compose.host.yml" ]
+    done
+}
+
+@test "nested engine on with the docker-proxy overlay in the variant: the start aborts" {
+    echo "DEVCONTAINER_NESTED_ENGINE=1" > "$WS/.env"
+    sed -i 's|"../shared/compose.core.yml",|&\n    "../shared/compose.docker-proxy.yml",|' "$WS/.devcontainer/base/devcontainer.json"
+    grep -q 'compose.docker-proxy.yml' "$WS/.devcontainer/base/devcontainer.json"
+    FAKE_DOCKER_RUNTIMES="runc sysbox-runc " init base
+    [ "$status" -eq 1 ]
+    output_has "can't be combined (both set DOCKER_HOST)"
+}

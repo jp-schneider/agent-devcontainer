@@ -33,11 +33,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     # Remove apt lists to reduce image size
     && rm -rf /var/lib/apt/lists/*
 
-# Docker CLI, only useful with the docker-proxy overlay (which sets DOCKER_CLI=1)
+# Docker CLI, only useful with the docker-proxy overlay or the nested engine (both set DOCKER_CLI=1);
+# the compose and buildx plugins only with the nested engine (DOCKER_COMPOSE=1, host-override.sh)
 ARG DOCKER_CLI=0
+ARG DOCKER_COMPOSE=0
 RUN if [[ "$DOCKER_CLI" == 1 ]]; then \
+        pkgs="docker-cli"; \
+        if [[ "$DOCKER_COMPOSE" == 1 ]]; then pkgs="$pkgs docker-compose-v2 docker-buildx"; fi; \
         apt-get update \
-        && apt-get install -y --no-install-recommends docker-cli \
+        && apt-get install -y --no-install-recommends $pkgs \
         && rm -rf /var/lib/apt/lists/*; \
     fi
 
