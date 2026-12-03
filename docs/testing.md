@@ -102,6 +102,26 @@ After changes to the Dockerfile, compose files or host scripts:
      too, with the "can't be combined" message. After the image build, `dpkg -l docker.io containerd
      runc` lists none of them (only the CLI and plugins). Switching it off again and rebuilding:
      note whether `docker ps -a --filter name=-engine` on the host still shows the engine (orphan).
+   - Nested engine, escape probes (after updating Sysbox, the dind pin or the kernel; results in
+     [security.md](security.md#nested-container-engine-opt-in)). In the container:
+     ```bash
+     # host-sourced mounts of the engine: only the kernel headers may be read-only from the host
+     docker run --rm --privileged --pid=host busybox cat /proc/1/mountinfo
+     # kernel headers stay read-only (expect "permission denied" and "ro,…")
+     for img in busybox debian:trixie-slim; do
+       docker run --rm --privileged -v /usr/src:/s "$img" sh -c '
+         m=$(ls -d /s/linux-headers-*); mount -o remount,bind,rw "$m" 2>&1
+         echo "$(grep " $m " /proc/self/mountinfo | cut -d" " -f6)"
+         mount -o remount,bind,ro "$m" 2>/dev/null; true'
+     done
+     # host disk: mknod and mount must both be refused
+     docker run --rm --privileged --pid=host busybox sh -c '
+       mm=$(grep " /var/lib/docker " /proc/1/mountinfo | cut -d" " -f3)
+       mknod /tmp/d b ${mm%:*} ${mm#*:} || echo "mknod: refused"
+       mkdir -p /mnt/h; mount -t ext4 -o ro,noload /tmp/d /mnt/h 2>&1 || echo "mount: refused"'
+     ```
+     On the host: `docker inspect <engine> --format '{{.HostConfig.Privileged}} {{.HostConfig.Runtime}}
+     {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}'` prints `false sysbox-runc <bytes> 8192`.
    - Project packages from `.devcontainer/apt-packages.txt` are installed (`dpkg -l <pkg>`).
    - Protection (each write must fail, with "Read-only file system" or "Device or resource busy"):
      `touch /app/.devcontainer/x`, `touch /app/.git/hooks/x`, `git config foo.bar 1`,

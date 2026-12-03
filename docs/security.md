@@ -295,8 +295,29 @@ with `runtime: sysbox-runc`, declared in `compose.host.yml` by `host-override.sh
   declares unless asked to (`--remove-orphans`), so the old `nested-engine` may stay on the `dev`
   network with its unauthenticated API. The user docs say to remove it by hand; a host check
   covers it.
-- **Not verified in CI (no Docker in the container):** that Sysbox starts it on a given host, that
-  plain TCP works with the pinned dind image, and the mount-bypass cases above. See
+- **Escape tests on the shipped setup** (no host path in the engine). Run 2026-12-03 on WSL2
+  kernel 6.18.58.1, Docker Engine 29.10.0, Sysbox CE 0.7.2 with default sysbox-fs flags, and the
+  pinned dind image (29.10.1). The probes are in [testing.md](testing.md#host-checks).
+
+  | Probe, from a container the agent starts with `--privileged` | Result |
+  |---|---|
+  | Host paths Sysbox mounts into the engine (`/proc/1/mountinfo` of its init) | read-only from the host: only `/usr/src/linux-headers-<kernel>`, no `/lib/modules`. Writable: only the engine's own directories (`/etc/hosts`, `hostname`, `resolv.conf`, `/var/lib/sysbox/…/<id>`, the data volume) |
+  | `remount,bind,rw` of the kernel headers (busybox `mount(2)` and util-linux 2.41) | refused; stays `ro,idmapped` |
+  | `mknod` of the host disk's block device, then an `ext4` mount | both refused |
+  | `-v /:/h` | the engine's root filesystem, not the host's |
+  | `-v /app:/x` | empty directory |
+  | Host view (`docker inspect`, `docker ps`) | `Privileged: false`, runtime `sysbox-runc`, memory and pid limits set; nested containers aren't listed |
+
+  **Not covered:**
+  - kernel or Sysbox vulnerabilities (one shared kernel);
+  - other hosts, kernels or Sysbox versions: re-run after updating Sysbox, the dind pin or the
+    kernel;
+  - the same remount as root in the engine itself: inconclusive, because busybox `mount` didn't
+    make the call. The nested container runs in the same user namespace, so the refused probe
+    above covers the privilege level;
+  - whether root-owned files can be made setuid on a host bind mount: moot while no host path is
+    mounted.
+- **Not verified in CI (no Docker in the container):** all of the above. See
   [testing.md](testing.md#host-checks).
 
 ## What the container can see about the host (not confidential)
