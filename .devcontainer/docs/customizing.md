@@ -339,18 +339,20 @@ them through Claude Code's `WorktreeCreate`/`WorktreeRemove` hooks
 
 **Set it up** (once per project, on the host):
 1. Add `DEVCONTAINER_AGENT_WORKTREES=1` to `.env`.
-2. Register the hooks. New projects have them in `.claude/settings.json` (a `hooks` section with
-   `WorktreeCreate` and `WorktreeRemove`, from `shared/claude-settings.default.json`). In an existing
-   project, merge them into `.claude/settings.json` (shared with everyone using the repo) or
-   `.claude/settings.local.json` (only you, gitignored). Other hook events are kept:
+2. Rebuild the container (**"Dev Containers: Rebuild Container"**). At the start, `initialize.sh`
+   registers Claude Code's `WorktreeCreate`/`WorktreeRemove` hooks (from
+   `shared/claude-settings.default.json`) in `.claude/settings.local.json` (only you, gitignored),
+   unless `.claude/settings.json` or `.claude/settings.local.json` already has a `WorktreeCreate`
+   hook. New projects have them in `.claude/settings.json` already. If `.claude/settings.local.json`
+   already has a `hooks` section, the start stops and asks you to add them by hand: merging needs a
+   JSON tool, which the host isn't required to have. With `jq`:
    ```bash
-   f=.claude/settings.json   # or .claude/settings.local.json
-   [ -s "$f" ] || echo '{}' > "$f"
+   f=.claude/settings.local.json   # or .claude/settings.json (shared with everyone using the repo)
    jq -s '.[0] * {hooks: .[1].hooks}' "$f" .devcontainer/shared/claude-settings.default.json > "$f.tmp" && mv "$f.tmp" "$f"
    ```
-   Both files are read-only in the container, so this is a host step.
-3. Rebuild the container (**"Dev Containers: Rebuild Container"**).
-4. Check in a container terminal: `echo $AGENT_WORKTREES_DIR` prints `/worktrees`, and
+   Both files are read-only in the container, so this is a host step. With the hooks, Claude Code
+   on the host also puts its worktrees in `<repo>.worktrees/<name>` (see below).
+3. Check in a container terminal: `echo $AGENT_WORKTREES_DIR` prints `/worktrees`, and
    `claude -w try` starts in `/worktrees/try`. Afterwards `agent-worktree remove try`.
 
 **Use it:**

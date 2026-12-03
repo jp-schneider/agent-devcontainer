@@ -45,10 +45,13 @@ user to make the change on the host.
 This prevents malicious code from pushing to remote repositories.
 
 ## Worktrees
-- `git worktree add` doesn't work here, and clones under `/app` abort the next start. For an
-  isolated checkout use `claude --worktree <name>` or a subagent with `isolation: worktree`.
-- If that fails with "agent worktrees are off" or "could not confirm that this repository's .git
-  entry belongs to the folder", tell the user. Enabling it is a host step. Don't work around it.
+- Don't run `git worktree add`: it fails here, but `-b` still leaves the new branch behind. Clones
+  under `/app` abort the next start. For an isolated checkout use `claude --worktree <name>` or a
+  subagent with `isolation: worktree`.
+- If that fails ("agent worktrees are off", "could not confirm that this repository's .git entry
+  belongs to the folder", or any other error), stop and tell the user. Fixing it is a host step.
+  Don't work around it: no `git switch`/`git checkout` of another branch in `/app` as a substitute,
+  since the user's running jobs and open editors use that checkout.
 - When it works (`$AGENT_WORKTREES_DIR` is set), you get a full clone of `/app` in
   `/worktrees/<name>` on branch `worktree-<name>`. Run tests there. Venvs and `node_modules` aren't
   cloned. With uv, the clone's `.venv-*.ct` links already point to its own (empty) venvs, and

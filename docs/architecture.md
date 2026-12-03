@@ -17,6 +17,12 @@ What happens when VS Code ("Reopen in Container") or the devcontainer CLI opens 
      order, if it exists; warns if the toolchain's `compose.yml` isn't in the variant's list. For uv it
      appends `UV_*` and runs `docker volume create claude-code-uv-python-versions`;
    - runs `host-override.sh`, which writes `.devcontainer/.generated/compose.host.yml`;
+   - runs `claude-hooks.sh`: with `DEVCONTAINER_AGENT_WORKTREES=1`, it adds Claude Code's
+     `WorktreeCreate`/`WorktreeRemove` hooks to `.claude/settings.local.json` unless a
+     `WorktreeCreate` hook is already set. There's no JSON tool: it inserts a top-level key after the
+     opening `{`, and when it can't (an existing `hooks` key, not a plain object) it **aborts the
+     start** with instructions. It writes in place, so a running container's file bind mount sees
+     the change;
    - runs `protect-paths.sh`, which writes `.devcontainer/.generated/compose.protect.yml` (read-only
      binds; see [security.md](security.md)). If it finds a planted nested repo, it **aborts the
      start**: the script exits non-zero and leaves no overlay, so compose can't start either;
@@ -144,7 +150,7 @@ in the workspace.
   - The mount must not be unconditional. On native Linux, Docker would create an empty
     root-owned `/usr/lib/wsl` on the host (`create_host_path: true`). On macOS the path isn't shared.
 
-`initialize.sh`, `host-override.sh` and `init-host.sh` run on the host, so they must stay
+`initialize.sh`, `host-override.sh`, `claude-hooks.sh` and `init-host.sh` run on the host, so they must stay
 **bash 3.2 compatible** (macOS system bash): no `mapfile`, `${var,,}`, associative arrays,
 or `${arr[@]}` on empty arrays under `set -u`.
 
