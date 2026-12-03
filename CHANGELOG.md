@@ -24,7 +24,9 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   `npx` and build scripts run its code on the host). Without the node toolchain, or in package
   directories it skips, every `node_modules` is now read-only, and a missing one next to every
   `package.json` becomes an empty read-only placeholder; `npm install` on the host fills it. The
-  node toolchain's own volumes are unchanged (they already hid the host copy).
+  node toolchain's own volumes are unchanged (they already hid the host copy). Protection mounts
+  inside a read-only directory (e.g. a `.venv` or `node_modules` placeholder under
+  `.devcontainer/`) don't make the directories above them writable.
 
 ### Changed
 - **Agent worktrees: the hooks are registered automatically.** With

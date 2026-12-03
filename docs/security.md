@@ -119,7 +119,9 @@ could escape the container the next time you start it or use git there.
   `/app/.git`, `/app/.claude`, known nested repos, their `.git` and `.claude`, and every directory
   above them. Masks need none (a moved `/dev/null` still masks); outside `/app` the parents are
   root-owned. Side effect: the agent can't rename or move these directories (`git mv` of a
-  submodule fails).
+  submodule fails). A directory **inside** a read-only mount gets no pin: renaming there fails
+  anyway, and a writable self-bind would make that part of the read-only mount writable (a
+  placeholder in `.devcontainer/shared/x/` must not turn `/app/.devcontainer/shared` writable).
 
 | Path (inside the container) | Why | Effect for the agent |
 |---|---|---|

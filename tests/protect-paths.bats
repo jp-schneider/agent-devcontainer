@@ -709,6 +709,38 @@ mkvenv() {
     no_duplicate_targets
 }
 
+# --- I2: pins inside read-only mounts
+
+# Placeholders inside an already read-only dir must not pin its subdirs: a writable self-bind there
+# would make part of .devcontainer/ (the trust anchor) or .vscode/ writable
+plant_in_ro() {
+    for d in .devcontainer/shared/x .vscode/sub sub/.devcontainer/y; do
+        mkdir -p "$WS/$d"
+        touch "$WS/$d/m.py" "$WS/$d/pyproject.toml" "$WS/$d/package.json"
+    done
+}
+
+@test "pins: placeholders inside read-only dirs (.devcontainer, .vscode, a submodule's .devcontainer) pin nothing there" {
+    plant_in_ro
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    not_grep -e '^rw .* -> /app/\.devcontainer' -e '^rw .* -> /app/\.vscode' -e '^rw .* -> /app/sub/\.devcontainer' <<< "$MOUNTS"
+    has_mount "ro $WS/.vscode/sub/node_modules -> /app/.vscode/sub/node_modules"
+    has_mount "ro $WS/sub/.devcontainer/y/.venv -> /app/sub/.devcontainer/y/.venv"
+    has_mount "rw $WS/sub -> /app/sub" # still pinned: it isn't inside a read-only mount
+    no_duplicate_targets
+}
+
+@test "pins: with DEVCONTAINER_EDITABLE_BY_AGENT=1 .devcontainer is writable anyway; its subdirs pinned, .vscode not" {
+    plant_in_ro
+    echo "DEVCONTAINER_EDITABLE_BY_AGENT=1" >> "$WS/.env"
+    protect "$WS"
+    [ "$status" -eq 0 ]
+    has_mount "rw $WS/.devcontainer/shared/x -> /app/.devcontainer/shared/x"
+    not_grep -e '^rw .* -> /app/\.vscode' -e '^rw .* -> /app/sub/\.devcontainer' <<< "$MOUNTS"
+    no_duplicate_targets
+}
+
 # --- Negative control
 
 # --- E: pins (directories above read-only mounts can't be renamed)

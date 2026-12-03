@@ -300,7 +300,7 @@ while IFS= read -r f; do
         */pyvenv.cfg) venvs="${venvs}${f%/pyvenv.cfg}"$'\n' ;;
         */pyproject.toml) py_dirs="${py_dirs}"$'\n'"${f%/pyproject.toml}" ;;
     esac
-done < <(find . \( -path ./.git -o -name node_modules \) -prune -o \
+done < <(find . \( -name .git -o -name node_modules \) -prune -o \
     \( -name pyvenv.cfg -o -name pyproject.toml \) -type f -print 2> /dev/null)
 in_venv() { # <workspace-relative dir>: it is a venv or inside one
     local v
@@ -348,7 +348,7 @@ while IFS= read -r f; do
         */package.json) pkg_dirs="${pkg_dirs}${f%/package.json}"$'\n' ;;
         *) nms="${nms}${f}"$'\n' ;; # a node_modules dir (-type d: not a symlink)
     esac
-done < <(find . -path ./.git -prune -o -name node_modules -type d -prune -print -o \
+done < <(find . -name .git -prune -o -name node_modules -type d -prune -print -o \
     -name package.json -type f -print 2> /dev/null)
 while IFS= read -r d; do
     [ -n "$d" ] || continue
@@ -465,14 +465,36 @@ done <<< "$pointers"
 # tools. So every directory between /app and a read-only mount becomes a mount point itself
 # (a writable bind onto itself). Masks need none: a moved /dev/null still masks. Docker mounts
 # parents before children. Outside /app (the gitdir at its own path) the parents are root-owned.
+# A directory inside a read-only mount gets no pin: rename there fails anyway (EROFS), and a
+# writable self-bind would make that part of the read-only mount writable (e.g. a placeholder in
+# .devcontainer/shared/x/ must not turn /app/.devcontainer/shared writable).
+# Membership tests on newline-delimited strings, without a subprocess per directory: there can be
+# hundreds of targets (__pycache__ placeholders).
+nl=$'\n'
+ro_set="$nl$ro_under_app"
+taken="$nl$bound"
+in_ro() { # <container dir>: strictly inside a read-only bind target
+    local a="${1%/*}"
+    while [ -n "$a" ] && [ "$a" != /app ]; do
+        case "$ro_set" in *"$nl$a$nl"*) return 0 ;; esac
+        a="${a%/*}"
+    done
+    return 1
+}
 pins=""
 while IFS= read -r t; do
     [ -n "$t" ] || continue
-    d="$(dirname "$t")"
+    d="${t%/*}"
     while [ "$d" != /app ]; do
         case "$d" in /app/*) ;; *) break ;; esac
-        grep -qxF -- "$d" <<< "$pins$bound" || pins="${pins}${d}"$'\n'
-        d="$(dirname "$d")"
+        case "$taken" in
+            *"$nl$d$nl"*) ;;
+            *)
+                in_ro "$d" || pins="${pins}${d}$nl"
+                taken="$taken$d$nl"
+                ;;
+        esac
+        d="${d%/*}"
     done
 done <<< "$ro_under_app"
 while IFS= read -r d; do
