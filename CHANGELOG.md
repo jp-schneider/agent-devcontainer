@@ -46,6 +46,17 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   failing tests with their file, read from bats' JUnit report by `tests/summary.py` (standard
   library only). The bats output is unchanged and the exit status is bats's. Pytest's `--junitxml`
   reports can be summarised the same way later.
+- **Agent worktrees: submodules.** In a clone, each submodule initialized in the workspace is now a
+  symlink to the workspace's checkout of it (skip-worktree on the gitlink, so `commit -a` can't
+  replace the submodule with the link), so uv path sources into submodules work without a checkout.
+  New `agent-worktree submodules [<path>…]` replaces a link by an isolated checkout, offline from
+  the workspace's repository of it, nested submodules included; `AGENT_WORKTREE_SUBMODULES` in
+  `container.env` does that at creation. It refuses unless that repository is writable
+  (`DEVCONTAINER_GIT_SUBMODULES_WRITABLE=1`), before any work exists, so work can't get stuck in a
+  clone. `push` pushes checked-out submodules first (branch `worktree-<name>` in their repository,
+  same guard) and checks everything before writing; it refuses when the clone records a submodule
+  commit the workspace won't have. `remove`/`prune`/`list` count work in checked-out submodules.
+  See `.devcontainer/docs/customizing.md#how-do-agents-work-in-parallel-worktrees`.
 
 ### Changed
 - **Agent worktrees: the hooks are registered automatically.** With

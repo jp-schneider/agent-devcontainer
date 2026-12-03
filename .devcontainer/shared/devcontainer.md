@@ -71,6 +71,11 @@ This prevents malicious code from pushing to remote repositories.
   `uv run` fills them from the cache (hardlinks, cheap). `npm install` uses npm's cache. Don't
   relink them to `/app`'s venvs or `node_modules`. The project is installed editable, so the clone
   would import `/app`'s code, and a sync in the clone switches `/app` to the clone's code.
+- Submodules in a clone are symlinks to `/app`'s checkout of them: fine for reading and building,
+  but an edit there changes the user's checkout. Before changing anything in a submodule, run
+  `agent-worktree submodules <path>` in the clone: it replaces the link by an isolated checkout,
+  which `push` pushes back. If it refuses (the submodule's repository in `/app` is read-only), stop
+  and tell the user; don't edit through the link instead.
 - Before you finish, commit, then run `agent-worktree push` in the clone. It creates or updates the
   branch `worktree-<name>` in `/app`. Tell the user the branch name. Work that isn't pushed stays
   in the clone, which the user can't see from the host. Don't push or fetch around it.

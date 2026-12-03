@@ -373,6 +373,16 @@ them through Claude Code's `WorktreeCreate`/`WorktreeRemove` hooks
   `.mcp.json` or `.gitmodules`: make such changes yourself on the host. This is a guard against
   accidents, not a security boundary (see [security.md](security.md#protected-paths)), hence the
   `git diff` above.
+- **Submodules:** in a clone, each submodule initialized in the workspace is a symlink to the
+  workspace's checkout of it (no disk, no network; uv path sources into submodules work). Edits
+  through the link change your checkout, so the agent first runs `agent-worktree submodules <path>`
+  for an isolated checkout, made offline from the workspace's repository of that submodule (nested
+  submodules too). `push` then pushes its commits first, as branch `worktree-<name>` in that
+  repository, and `remove`/`prune` count work in it. This only works if those commits can get back:
+  set `DEVCONTAINER_GIT_SUBMODULES_WRITABLE=1` in `.env` (and restart) before agents work in
+  submodules; without it `agent-worktree submodules` refuses, before any work exists. Submodules
+  every clone needs as checkouts: `AGENT_WORKTREE_SUBMODULES="<path> <path>"` in `container.env`.
+  To review: `git -C <submodule> log worktree-<name>` on the host.
 - **Commit identity:** clones commit as you: `initialize.sh` takes `user.name`/`user.email` from
   your host git config (`GIT_AUTHOR_*`/`GIT_COMMITTER_*` in `container.env` still take precedence).
 - **Settings in clones:** `.claude/settings*.json` and `.mcp.json` are copied from the workspace
