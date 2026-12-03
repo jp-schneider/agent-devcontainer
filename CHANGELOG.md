@@ -42,6 +42,11 @@ Repos created from the template can update with `.devcontainer/update-from-templ
   `.gitignore` now ignores `__pycache__/`.
 
 ### Added
+- **`.env.example` and `container.env.example`:** every setting for `.env` (all `DEVCONTAINER_*`
+  switches) and for `container.env`, with a description, the default and, where a switch lowers a
+  protection, the security note. Reference only: every line is commented out and shows the
+  default, and nothing copies them (a copied default would stay fixed when a later version
+  changes it). A test keeps them complete and checks that the values shown are the defaults.
 - **Test summary.** `tests/run.sh` ends with the counts (run, passed, failed, skipped) and the
   failing tests with their file, read from bats' JUnit report by `tests/summary.py` (standard
   library only). The bats output is unchanged and the exit status is bats's. Pytest's `--junitxml`

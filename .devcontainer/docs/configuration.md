@@ -54,6 +54,10 @@ project, create `.devcontainer/mask-patterns.txt` (same format; `!` lines unmask
 
 All template settings are `DEVCONTAINER_*` lines in the root `.env` on the host (masked in the
 container, so the agent can't read or change them). They take effect at the next container start.
+**[`.env.example`](../../.env.example)** lists all of them with their defaults and security notes,
+and **[`container.env.example`](../../container.env.example)** the settings for `container.env`.
+Both are reference only: every line is commented out, and neither file is copied for you. Copy
+only the lines you change; a copied default would stay fixed if a later version changes it.
 
 | Line | Effect |
 |---|---|
@@ -64,10 +68,10 @@ container, so the agent can't read or change them). They take effect at the next
 | `DEVCONTAINER_PYCACHE_MOUNTS=0` | Leaves `__pycache__/` directories writable in the container, so Python directories can be renamed, moved and deleted there again. **Takes effect only while `PYTHONPYCACHEPREFIX` on this host is set to an absolute path outside the workspace** (otherwise the start says it ignored the switch). Remaining risk: host Python processes that don't get the variable (`sudo`, cron, `env -i`, tools that filter the environment, Python < 3.8) still load the workspace's caches. See [security.md](security.md#protected-paths). |
 | `DEVCONTAINER_LMSTUDIO_URL=http://<host>:1234` | LM Studio server for the host overlay (default `http://host.docker.internal:1234`). See [customizing.md](customizing.md#how-do-i-use-local-models-lm-studio). |
 | `DEVCONTAINER_LMSTUDIO_MODELS_DIR=<path>` | Model folder for the sidecar overlay (default `~/.lmstudio/models`). |
-| `DEVCONTAINER_<YOUR_NAME>=…` | Your own compose-time variables, e.g. mount sources in `compose.project.yml`. See [customizing.md](customizing.md#how-do-i-mount-other-files-or-folders-datasets-model-weights-). |
+| `DEVCONTAINER_<YOUR_NAME>=…` | Your own compose-time variables, e.g. mount sources in `compose.project.yml` (`DEVCONTAINER_DATA_PATH` in `.env.example`). See [customizing.md](customizing.md#how-do-i-mount-other-files-or-folders-datasets-model-weights-). |
 
-- **The switches must match exactly** `NAME=1` on a line of its own: no spaces, quotes or
-  `export`. Anything else counts as off. The two that remove a protection
+- **The switches must match exactly** `NAME=1` (or `NAME=0` for the ones that are on by default)
+  on a line of its own: no spaces, quotes or `export`. Anything else counts as the default. The two that remove a protection
   (`…_SUBMODULES_WRITABLE`, `…_EDITABLE_BY_AGENT`) print a warning at every start while on.
 - **Unprefixed lines never reach compose or the container;** `container.env` is the file for
   environment variables inside the container (see above).
